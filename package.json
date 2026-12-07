@@ -202,7 +202,7 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "tar": "^7.5.11",
+    "tar": "^8.1.2",
     "utf-8-validate": "^6.0.6",
     "uuid": "^11.1.0",
     "xlsx": "^0.18.5",
