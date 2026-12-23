@@ -119,6 +119,8 @@ class AuthService {
   private unsubQuotaChanged: (() => void) | null = null;
   private unsubWindowState: (() => void) | null = null;
   private lastRefreshTime = 0;
+  private modelRequest = 0;
+  private modelTimer?: ReturnType<typeof setInterval>;
   private loginAttemptSequence = 0;
 
   private async syncCloudAccount(user: UserProfile): Promise<void> {
@@ -173,7 +175,16 @@ class AuthService {
       this.loadServerModels();
     });
 
-    // Refresh quota and models when Electron window gains focus — user may have purchased on portal
+    // A long-lived foreground session must see administrator changes too.
+    this.modelTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && store.getState().auth.isLoggedIn) {
+        void this.loadServerModels();
+        void this.fetchProfileSummary();
+        void this.refreshQuota();
+      }
+    }, 60_000);
+
+    // Refresh quota and models when the window regains focus.
     this.unsubWindowState = window.electron.window.onStateChanged((state) => {
       if (state.isFocused && store.getState().auth.isLoggedIn) {
         const now = Date.now();
@@ -353,6 +364,9 @@ class AuthService {
   }
 
   destroy() {
+    this.modelRequest++;
+    clearInterval(this.modelTimer);
+    this.modelTimer = undefined;
     this.unsubCallback?.();
     this.unsubCallback = null;
     this.unsubQuotaChanged?.();
@@ -365,14 +379,16 @@ class AuthService {
    * Load available models from server and dispatch to store.
    */
   private async loadServerModels() {
+    const request = ++this.modelRequest;
     try {
       const modelsResult = await window.electron.auth.getModels();
+      if (request !== this.modelRequest) return;
       if (modelsResult.success && modelsResult.models) {
         const serverModels: Model[] = modelsResult.models.map((m: { modelId: string; modelName: string; provider: string; apiFormat: string; supportsImage?: boolean; supportsThinking?: boolean; contextWindow?: number; explicitContextCache?: boolean; costMultiplier?: number; description?: string; accessible?: boolean; restrictionHint?: string }) => ({
           id: m.modelId,
           name: m.modelName,
           provider: m.provider,
-          providerKey: 'WULU-server',
+          providerKey: ProviderName.WULUServer,
           isServerModel: true,
           serverApiFormat: m.apiFormat,
           supportsImage: m.supportsImage ?? false,
@@ -387,9 +403,12 @@ class AuthService {
         store.dispatch(setServerModels(serverModels));
         console.debug(`[Auth] loaded ${serverModels.length} server model(s) into renderer state`);
       } else {
+        store.dispatch(clearServerModels());
         console.debug('[Auth] server model load returned no models');
       }
     } catch (error) {
+      if (request !== this.modelRequest) return;
+      store.dispatch(clearServerModels());
       console.warn('[Auth] failed to load server models:', error);
     }
   }
@@ -398,9 +417,10 @@ class AuthService {
    * Load public pricing catalog models for unauthenticated read-only display.
    */
   private async loadPublicPricingCatalogModels() {
+    const request = ++this.modelRequest;
     try {
       const catalogResult = await window.electron.auth.getPricingCatalog();
-      if (!catalogResult.success || !catalogResult.textModels) {
+      if (request !== this.modelRequest || !catalogResult.success || !catalogResult.textModels) {
         return;
       }
       const serverModels = mapPricingCatalogToPublicServerModels({

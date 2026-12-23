@@ -7,6 +7,10 @@ on:
       - 'rust/memory/**'
       - 'src/main/libs/memory/**'
       - 'src/main/libs/advancedMemory.ts'
+      - 'src/shared/providers/**'
+      - 'src/renderer/services/auth*'
+      - 'src/renderer/services/endpoints*'
+      - 'src/renderer/store/slices/modelSlice*'
       - '.github/workflows/memory-shadow.yml'
   workflow_dispatch:
 
@@ -14,6 +18,25 @@ permissions:
   contents: read
 
 jobs:
+  providers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Run provider and memory regression tests in isolation
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/provider-tests"
+          cp -R src vitest.config.ts tsconfig*.json "$RUNNER_TEMP/provider-tests/"
+          cd "$RUNNER_TEMP/provider-tests"
+          npm install --ignore-scripts --no-audit --no-fund vitest@2.1.9 @reduxjs/toolkit@2 react@19 react-dom@19 react-redux@9 i18next@27
+          ./node_modules/.bin/vitest run src/shared/providers/constants.test.ts src/renderer/services/endpoints.test.ts src/renderer/services/auth.test.ts src/renderer/store/slices/modelSlice.test.ts src/main/libs/memory/memoryEventStore.test.ts src/shared/cowork/planMode.test.ts src/shared/cowork/goal.test.ts
+
   verify:
     strategy:
       fail-fast: false

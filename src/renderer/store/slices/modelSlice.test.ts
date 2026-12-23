@@ -24,6 +24,15 @@ function makeState(overrides?: Partial<ReturnType<typeof modelReducer>>) {
   return { ...base, ...overrides };
 }
 
+test('revoked server-only selection cannot retain access after a failed or empty refresh', () => {
+  const state = makeState({ availableModels: [serverModel], defaultSelectedModel: serverModel });
+  for (const action of [clearServerModels(), setServerModels([])]) {
+    const next = modelReducer(state, action);
+    expect(next.availableModels).toEqual([]);
+    expect(next.defaultSelectedModel.accessible).toBe(false);
+  }
+});
+
 describe('setSelectedModel', () => {
   test('writes per-agent model to map', () => {
     const state = modelReducer(undefined, setSelectedModel({ agentId: 'agent-1', model: modelA }));

@@ -345,9 +345,9 @@ const PROVIDER_DEFINITIONS = [
   },
   {
     id: ProviderName.Youdaozhiyun,
-    label: 'WULU AI',
-    website: 'https://ai.005656.xyz',
-    apiKeyUrl: 'https://ai.005656.xyz/console',
+    label: '有道智云 · Youdao',
+    website: 'https://ai.youdao.com/',
+    apiKeyUrl: 'https://ai.youdao.com/new/doc.s',
     openClawProviderId: OpenClawProviderId.Youdaozhiyun,
     defaultBaseUrl: 'https://openapi.youdao.com/llmgateway/api/v1/chat/completions',
     defaultApiFormat: ApiFormat.OpenAI,

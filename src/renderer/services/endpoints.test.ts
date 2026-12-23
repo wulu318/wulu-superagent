@@ -26,7 +26,7 @@ test('portal account urls use production base when test mode is disabled', () =>
   mockTestMode(false);
 
   expect(getPortalProfileUrl()).toBe('https://ai.005656.xyz/portal#/profile');
-  expect(getPortalRechargeUrl()).toBe('https://ai.005656.xyz/portal#/');
+  expect(getPortalRechargeUrl()).toBe('https://ai.005656.xyz/portal#/pricing');
   expect(getPortalInvitationUrl()).toBe('https://ai.005656.xyz/portal#/invitation');
   expect(getPortalCreditsResetActivityUrl()).toBe('https://ai.005656.xyz/portal#/profile?activity=credits_reset');
   expect(getPortalCreditsResetActivityUrl('credits_final_reward_2026_07')).toBe(
@@ -38,7 +38,7 @@ test('portal account urls use test base when test mode is enabled', () => {
   mockTestMode(true);
 
   expect(getPortalProfileUrl()).toBe('https://ai.005656.xyz/portal#/profile');
-  expect(getPortalRechargeUrl()).toBe('https://ai.005656.xyz/portal#/');
+  expect(getPortalRechargeUrl()).toBe('https://ai.005656.xyz/portal#/pricing');
   expect(getPortalInvitationUrl()).toBe('https://ai.005656.xyz/portal#/invitation');
   expect(getPortalCreditsResetActivityUrl()).toBe('https://ai.005656.xyz/portal#/profile?activity=credits_reset');
 });

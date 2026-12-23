@@ -1,11 +1,36 @@
 import { ProviderName } from '@shared/providers';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { store } from '../store';
+import { setAvailableModels } from '../store/slices/modelSlice';
 import {
   authService,
   mapPricingCatalogTextModelsToServerModels,
   mapPricingCatalogToPublicServerModels,
 } from './auth';
+
+test('online refresh removes revoked plan models without dropping a same-ID custom model', async () => {
+  const custom = { id: 'same', name: 'My endpoint', providerKey: 'custom_0' };
+  const previous = store.getState().model.availableModels.filter(m => !m.isServerModel);
+  store.dispatch(setAvailableModels([custom]));
+  const getModels = vi.fn()
+    .mockResolvedValueOnce({ success: true, models: [{ modelId: 'same', modelName: 'Online', provider: 'wulu' }] })
+    .mockResolvedValueOnce({ success: false });
+  vi.stubGlobal('window', { electron: { auth: {
+    getModels,
+    getUser: async () => ({ success: true, user: { yid: 'fixture' } }),
+    getAccessToken: async () => null,
+    getProfileSummary: async () => ({ success: false }),
+  } } });
+  try {
+    await authService.refreshAuthState();
+    expect(store.getState().model.availableModels.map(m => m.providerKey)).toEqual(['WULU-server', 'custom_0']);
+    await authService.refreshAuthState();
+    expect(store.getState().model.availableModels).toEqual([custom]);
+  } finally {
+    store.dispatch(setAvailableModels(previous));
+  }
+});
 
 afterEach(() => {
   vi.doUnmock('./cowork');

@@ -17,6 +17,16 @@ describe('ProviderName constants', () => {
 });
 
 describe('ProviderRegistry', () => {
+  test('Youdao credentials and WULU online plans use separate sources', () => {
+    const youdao = ProviderRegistry.get(ProviderName.Youdaozhiyun)!;
+    expect(youdao.label).toContain('有道智云');
+    expect(new URL(youdao.website!).host).toBe('ai.youdao.com');
+    expect(new URL(youdao.apiKeyUrl!).host).toBe('ai.youdao.com');
+    expect(new URL(youdao.defaultBaseUrl).host).toBe('openapi.youdao.com');
+    expect(ProviderRegistry.get(ProviderName.WULUServer)).toBeUndefined();
+    expect(ProviderRegistry.getOpenClawProviderId('custom_0')).toBe('custom_0');
+  });
+
   test('providerIds returns 18 providers (no custom)', () => {
     const ids = ProviderRegistry.providerIds;
     expect(ids.length).toBe(18);

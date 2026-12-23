@@ -50,7 +50,7 @@ export const getPortalPricingUrl = (keyfrom?: PortalPricingKeyfrom) => (
   `${getPortalBase()}/pricing${keyfrom ? `?keyfrom=${encodeURIComponent(keyfrom)}` : ''}`
 );
 export const getPortalProfileUrl = () => `${getPortalBase()}/profile`;
-export const getPortalRechargeUrl = () => `${getPortalBase()}/`;
+export const getPortalRechargeUrl = () => getPortalPricingUrl();
 export const getPortalInvitationUrl = () => `${getPortalBase()}/invitation`;
 export const getPortalCreditsResetActivityUrl = (campaignCode?: string) => (
   `${getPortalBase()}/profile?activity=credits_reset${campaignCode ? `&campaignCode=${encodeURIComponent(campaignCode)}` : ''}`
