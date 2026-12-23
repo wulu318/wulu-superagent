@@ -1,0 +1,59 @@
+name: Rust memory shadow
+on:
+  push:
+    branches: ['feat/rust-memory-readonly']
+  pull_request:
+    paths:
+      - 'rust/memory/**'
+      - 'src/main/libs/memory/**'
+      - 'src/main/libs/advancedMemory.ts'
+      - '.github/workflows/memory-shadow.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Verify and capture logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          exec > >(tee evidence/checks.log) 2>&1
+          echo "$GITHUB_SHA $RUNNER_OS $RUNNER_ARCH"
+          node -v
+          cd rust/memory
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          export RUSTUP_TOOLCHAIN=stable
+          rustc -vV
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release
+          bin=target/release/wulu-memory
+          if [[ "$RUNNER_OS" = Windows ]]; then bin="$bin.exe"; fi
+          cp "$bin" ../../evidence/
+          cp ../../LICENSE ../../evidence/
+          node tests/bench.mjs "$bin"
+          node -e 'const fs=require("node:fs"); console.log("SHA256",require("node:crypto").createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "$bin"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: wulu-memory-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
