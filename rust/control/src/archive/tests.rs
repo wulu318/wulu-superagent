@@ -138,3 +138,76 @@ fn benchmark_archive_search() {
         );
     }
 }
+
+const RUN_SCHEMA:&str="
+ALTER TABLE cowork_sessions ADD COLUMN parent_session_id;
+ALTER TABLE cowork_sessions ADD COLUMN claude_session_id;
+INSERT INTO cowork_sessions VALUES('p','Parent','main',1,1,0,0,NULL,NULL),('c','Child','editor',0,0,1,1,'p','key');
+INSERT INTO cowork_messages VALUES('c','assistant','child copy',1,1);
+CREATE TABLE subagent_runs(id TEXT COLLATE NOCASE,parent_session_id TEXT COLLATE NOCASE,agent_id,label,task,status,created_at,messages_persisted,child_cowork_session_id,session_key);
+CREATE TABLE subagent_messages(run_id TEXT COLLATE NOCASE,type TEXT COLLATE NOCASE,content,sequence,created_at);
+INSERT INTO subagent_runs VALUES ('r','p','editor','Review','task','done',1,1,'c','key');
+";
+#[test]
+fn persisted_only_once_and_exact_roles() {
+    let db=fixture(&format!("{RUN_SCHEMA}
+      INSERT INTO subagent_messages VALUES ('r','assistant','ok',2,0),('r','user','go',1,1),('r','tool','hidden',3,1),('R','user','other',1,1),('r','USER','invalid',2,1);"));
+    let list = db.runs(&db.initial.rows[0], 0, false).unwrap();
+    let (source, t) = db.run_messages(&list.rows[0], 0).unwrap();
+    assert_eq!(source, runs::Source::Persisted);
+    assert_eq!(t.lines, [(true, "go".into()), (false, "ok".into())]);
+}
+#[test]
+fn materialized_child_requires_all_links() {
+    for change in [
+        "",
+        "UPDATE cowork_sessions SET parent_session_id='P' WHERE id='c'",
+        "UPDATE cowork_sessions SET agent_id='other' WHERE id='c'",
+        "UPDATE subagent_runs SET session_key='wrong'",
+        "INSERT INTO subagent_runs SELECT 's','p','editor','second','task','done',2,0,'c','key'",
+        "INSERT INTO cowork_sessions SELECT * FROM cowork_sessions WHERE id='c'",
+    ] {
+        let db=fixture(&format!("{RUN_SCHEMA} UPDATE subagent_runs SET messages_persisted=0; INSERT INTO subagent_messages VALUES('r','assistant','uncommitted',1,1);{change};"));
+        let list = db.runs(&db.initial.rows[0], 0, false).unwrap();
+        let (source, t) = db.run_messages(&list.rows[0], 0).unwrap();
+        if change.is_empty() {
+            assert_eq!(source, runs::Source::Child);
+            assert_eq!(t.lines, [(false, "child copy".into())]);
+        } else {
+            assert_eq!(source, runs::Source::Unavailable);
+            assert!(t.lines.is_empty());
+        }
+    }
+}
+#[test]
+fn scope_order_filter_and_pages() {
+    let db=fixture(&format!("{RUN_SCHEMA}
+      INSERT INTO subagent_runs(id,parent_session_id,label,task,status,created_at) VALUES
+      ('dup','p','bad','x','error',2),('dup','other','bad','x','error',2),('x','P','bad','x','error',0),
+      ('b','p','one','x','running',2),('e','p','five','x','error',5),('d','p','four','x','done',4),('c','p','three','x','error',3);
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<102)
+      INSERT INTO subagent_messages SELECT 'r','user','row '||i,i,i FROM n;"));
+    let parent = &db.initial.rows[0];
+    let first = db.runs(parent, 0, false).unwrap();
+    assert_eq!(first.total, 5);
+    assert_eq!(first.rows[1].status, "当时运行中");
+    assert_eq!(db.runs(parent, 1, false).unwrap().rows[0].title, "five");
+    assert_eq!(db.runs(parent, 0, true).unwrap().total, 2);
+    assert!(db.runs(parent, usize::MAX, false).is_err());
+    assert!(db.run_messages(&first.rows[0], 0).unwrap().1.more);
+    assert_eq!(
+        db.run_messages(&first.rows[0], 100).unwrap().1.lines.len(),
+        2
+    );
+}
+#[test]
+fn missing_optional_tables_and_views() {
+    let db=fixture("INSERT INTO cowork_sessions VALUES('p','test',NULL,0,NULL,1,1); CREATE VIEW subagent_runs AS SELECT 'x' AS id;");
+    assert_eq!(db.runs(&db.initial.rows[0], 0, false).unwrap().total, 0);
+    let db=fixture(&format!("{RUN_SCHEMA} DROP TABLE subagent_messages; ALTER TABLE subagent_runs DROP COLUMN messages_persisted; ALTER TABLE subagent_runs DROP COLUMN child_cowork_session_id;"));
+    let list = db.runs(&db.initial.rows[0], 0, false).unwrap();
+    assert_eq!(
+        db.run_messages(&list.rows[0], 0).unwrap().0,
+        runs::Source::Unavailable
+    );
+}

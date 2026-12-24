@@ -152,6 +152,8 @@ pub(super) unsafe fn build(h: HWND, instance: HINSTANCE) {
         (REFRESH, "刷新模型"),
         (HISTORY, ""),
         (QUOTE, "引用选中内容"),
+        (RUNS, "子任务"),
+        (DETAIL, ""),
         (INPUT, ""),
         (LOCAL, "本机核算"),
         (PAUSE, "暂停"),
@@ -169,13 +171,13 @@ pub(super) unsafe fn build(h: HWND, instance: HINSTANCE) {
         let (class, flags) = match id {
             STATUS => ("STATIC", 0),
             SEARCH => ("EDIT", WS_TABSTOP | ES_AUTOHSCROLL as u32),
-            INPUT | HISTORY => (
+            INPUT | HISTORY | DETAIL => (
                 if id == HISTORY { "RICHEDIT50W" } else { "EDIT" },
                 WS_TABSTOP
                     | (ES_AUTOVSCROLL
                         | ES_MULTILINE
                         | ES_WANTRETURN
-                        | if id == HISTORY {
+                        | if id != INPUT {
                             ES_READONLY | ES_NOHIDESEL
                         } else {
                             0
@@ -241,13 +243,17 @@ pub(super) unsafe fn layout(h: HWND) {
             u.active.is_some(),
             u.active.is_none() && u.history.is_empty(),
             u.job.as_ref().is_some_and(|j| j.sending),
-            u.catalog
-                .rows
-                .iter()
-                .map(|e| e.title.clone())
-                .collect::<Vec<_>>(),
-            u.catalog.page,
-            u.catalog.total,
+            if let Some(p) = &u.panel {
+                p.list
+                    .rows
+                    .iter()
+                    .map(|r| format!("{} · {}", r.status, r.title))
+                    .collect::<Vec<_>>()
+            } else {
+                u.catalog.rows.iter().map(|e| e.title.clone()).collect()
+            },
+            u.panel.as_ref().map_or(u.catalog.page, |p| p.list.page),
+            u.panel.as_ref().map_or(u.catalog.total, |p| p.list.total),
         )
     });
     let px = |n: i32| n * d / 96;
@@ -269,8 +275,9 @@ pub(super) unsafe fn layout(h: HWND) {
             ShowWindow(ctrl, SW_HIDE);
         }
     };
-    place(CLEAR, 16, 76, 190, 41, true);
-    place(TASKS, 16, 128, 190, 38, true);
+    let panel = UI.with_borrow(|u| u.panel.is_some());
+    place(CLEAR, 16, 76, 190, 41, !panel);
+    place(TASKS, 16, 128, 190, 38, !panel);
 
     let loaded = UI.with_borrow(|u| u.book.is_some());
     place(LOAD, 16, 168, 190, 38, !loaded);
@@ -291,27 +298,68 @@ pub(super) unsafe fn layout(h: HWND) {
             !u.history.is_empty(),
         )
     });
+    let (older, newer) = UI.with_borrow(|u| {
+        u.panel
+            .as_ref()
+            .map_or((older, newer), |p| (p.text.more, !p.offsets.is_empty()))
+    });
+    if panel {
+        label(h, RUNS, "返回对话");
+        label(
+            h,
+            PIN,
+            if UI.with_borrow(|u| u.panel.as_ref().is_some_and(|p| p.list.failed_only)) {
+                "显示全部"
+            } else {
+                "只看失败"
+            },
+        );
+    } else {
+        label(h, RUNS, "子任务")
+    }
+    place(
+        RUNS,
+        if !panel && has_chat { 128 } else { 16 },
+        if panel { 168 } else { 423 },
+        if panel {
+            155
+        } else if has_chat {
+            78
+        } else {
+            190
+        },
+        38,
+        active,
+    );
+    place(DETAIL, x + 20, b - 153, c - 40, 98, panel);
     place(
         SAVE,
         16,
         if loaded { 423 } else { 305 },
-        190,
+        if loaded && active { 110 } else { 190 },
         38,
-        !loaded || has_chat,
+        !panel && (!loaded || has_chat),
     );
     place(RESTORE, 16, 345, 190, 38, !loaded);
     place(ERASE, 16, 385, 190, 38, !loaded);
-    if loaded {
+    if loaded && !panel {
         label(h, AGENT, &format!("{agent} ▾"));
         label(h, BODY, if body { "正文" } else { "标题" });
         label(h, PIN, if pinned { "仅置顶" } else { "全部" });
     }
-    place(AGENT, 16, 168, 99, 34, loaded);
-    place(PIN, 116, 168, 59, 34, loaded);
+    place(AGENT, 16, 168, 99, 34, loaded && !panel);
+    place(
+        PIN,
+        if panel { 16 } else { 116 },
+        if panel { 208 } else { 168 },
+        if panel { 190 } else { 59 },
+        34,
+        loaded,
+    );
     place(CLOSE, 175, 168, 32, 34, loaded);
-    place(SEARCH, 26, 216, 84, 21, loaded);
-    place(BODY, 114, 209, 45, 34, loaded);
-    place(FIND, 160, 209, 46, 34, loaded);
+    place(SEARCH, 26, 216, 84, 21, loaded && !panel);
+    place(BODY, 114, 209, 45, 34, loaded && !panel);
+    place(FIND, 160, 209, 46, 34, loaded && !panel);
     place(OLDER, x + c - 265, 75, 58, 32, older);
     place(NEWER, x + c - 205, 75, 58, 32, newer);
     for n in 0..COUNT {
@@ -321,17 +369,17 @@ pub(super) unsafe fn layout(h: HWND) {
     }
     place(PREV, 16, 392, 72, 29, page > 0);
     place(NEXT, 134, 392, 72, 29, (page + 1) * COUNT < total);
-    place(LOGIN, 12, b - 59, 111, 40, true);
-    place(FORGET, 123, b - 59, 90, 40, true);
-    place(MODELS, RAIL + 24, 17, 204, 35, true);
-    place(REFRESH, w - 127, 17, 103, 35, true);
+    place(LOGIN, 12, b - 59, 111, 40, !panel);
+    place(FORGET, 123, b - 59, 90, 40, !panel);
+    place(MODELS, RAIL + 24, 17, 204, 35, !panel);
+    place(REFRESH, w - 127, 17, 103, 35, !panel);
     place(HISTORY, x, 119, c, b - 308, !empty);
-    place(QUOTE, x + c - 145, 75, 145, 32, active);
-    place(INPUT, x + 20, b - 151, c - 40, 54, true);
-    place(LOCAL, x + 14, b - 88, 110, 34, true);
+    place(QUOTE, x + c - 145, 75, 145, 32, active && !panel);
+    place(INPUT, x + 20, b - 151, c - 40, 54, !panel);
+    place(LOCAL, x + 14, b - 88, 110, 34, !panel);
     place(PAUSE, x + 132, b - 88, 73, 34, sending);
     place(TAKE, x + 208, b - 88, 108, 34, sending);
-    place(SEND, x + c - 112, b - 91, 98, 40, true);
+    place(SEND, x + c - 112, b - 91, 98, 40, !panel);
     place(STATUS, x + 8, b - 32, c - 16, 22, true);
     InvalidateRect(h, null(), 0);
 }
@@ -355,6 +403,7 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
                 | PIN
                 | BODY
                 | FIND
+                | RUNS
                 | SAVE
                 | RESTORE
                 | ERASE
@@ -366,8 +415,15 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
         );
         let is_row = (FIRST..=LAST).contains(&id);
         let chosen = is_row
-            && u.active.is_some()
-            && u.active.as_ref() == u.catalog.rows.get((id - FIRST) as usize);
+            && if let Some(p) = &u.panel {
+                p.index == (id - FIRST) as usize
+            } else {
+                u.active.is_some() && u.active.as_ref() == u.catalog.rows.get((id - FIRST) as usize)
+            };
+        let pinned = u
+            .panel
+            .as_ref()
+            .map_or(u.catalog.filter.pinned, |p| p.list.failed_only);
         let primary = id == CLEAR || id == SEND;
         let disabled = event.itemState & ODS_DISABLED != 0;
         let focused = event.itemState & ODS_FOCUS != 0;
@@ -388,8 +444,8 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
             }
         } else if chosen
             || focused
-            || matches!(id, BACKUP | FIND)
-            || (id == PIN && u.catalog.filter.pinned)
+            || matches!(id, BACKUP | FIND | RUNS)
+            || (id == PIN && pinned)
             || (id == BODY && u.catalog.filter.body)
         {
             TINT
@@ -405,8 +461,8 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
             0xb3a8a5
         } else if chosen
             || id == QUOTE
-            || matches!(id, BACKUP | FIND)
-            || (id == PIN && u.catalog.filter.pinned)
+            || matches!(id, BACKUP | FIND | RUNS)
+            || (id == PIN && pinned)
             || (id == BODY && u.catalog.filter.body)
         {
             PURPLE
@@ -543,6 +599,53 @@ pub(super) unsafe fn paint(h: HWND) {
         round(dc, r(22, 23, 32, 32), p(20), PURPLE);
         text(dc, r(22, 22, 32, 32), "W", u.fonts[5], BG, DT_CENTER);
         text(dc, r(64, 21, 140, 35), "WULU", u.fonts[5], INK, DT_LEFT);
+        if let Some(panel) = &u.panel {
+            let item = &panel.list.rows[panel.index];
+            let title = u
+                .active
+                .as_ref()
+                .map_or("原对话", |e| e.title.trim_start_matches("•  "));
+            text(dc, r(24, 81, 174, 22), "原对话", u.fonts[3], MUTED, DT_LEFT);
+            text(dc, r(24, 108, 174, 35), title, u.fonts[1], INK, DT_LEFT);
+            text(
+                dc,
+                r(24, b - 60, 182, 30),
+                "历史快照  ·  只读",
+                u.fonts[3],
+                MUTED,
+                DT_LEFT,
+            );
+            text(
+                dc,
+                r(x, 15, 112, 34),
+                "子任务记录",
+                u.fonts[1],
+                INK,
+                DT_LEFT,
+            );
+            text(
+                dc,
+                r(x + 118, 15, c - 238, 34),
+                &item.agent,
+                u.fonts[0],
+                MUTED,
+                DT_LEFT,
+            );
+            let (bg, fg) = match item.status {
+                "完成" => (0xf1f8e5, 0x546e19),
+                "失败" => (0xf1edff, 0x4337ad),
+                _ => (TINT, PURPLE),
+            };
+            round(dc, r(x + c - 106, 17, 106, 32), p(28), bg);
+            text(
+                dc,
+                r(x + c - 106, 17, 106, 32),
+                item.status,
+                u.fonts[1],
+                fg,
+                DT_CENTER,
+            );
+        }
         if u.book.is_none() {
             text(
                 dc,
@@ -553,7 +656,7 @@ pub(super) unsafe fn paint(h: HWND) {
                 DT_LEFT,
             );
         }
-        if u.book.is_some() {
+        if u.book.is_some() && u.panel.is_none() {
             round(dc, r(16, 209, 96, 34), p(16), BG);
             if u.catalog.rows.is_empty() {
                 text(
@@ -566,15 +669,17 @@ pub(super) unsafe fn paint(h: HWND) {
                 );
             }
         }
-        if u.book.is_some() && u.catalog.total > COUNT {
+        let (page, total) = u
+            .panel
+            .as_ref()
+            .map_or((u.catalog.page, u.catalog.total), |p| {
+                (p.list.page, p.list.total)
+            });
+        if u.book.is_some() && total > COUNT {
             text(
                 dc,
                 r(79, 391, 64, 30),
-                &format!(
-                    "{} / {}",
-                    u.catalog.page + 1,
-                    u.catalog.total.div_ceil(COUNT)
-                ),
+                &format!("{} / {}", page + 1, total.div_ceil(COUNT)),
                 u.fonts[3],
                 MUTED,
                 DT_CENTER,
@@ -609,19 +714,27 @@ pub(super) unsafe fn paint(h: HWND) {
                 DT_CENTER,
             );
         } else {
-            let title = u
-                .active
-                .as_ref()
-                .map(|item| &item.title)
-                .or_else(|| u.history.first().map(|t| &t.0))
-                .map(String::as_str)
-                .unwrap_or("对话");
+            let title = if let Some(p) = &u.panel {
+                p.title()
+            } else {
+                u.active
+                    .as_ref()
+                    .map(|item| &item.title)
+                    .or_else(|| u.history.first().map(|t| &t.0))
+                    .map(String::as_str)
+                    .unwrap_or("对话")
+            };
             text(
                 dc,
                 r(
                     x,
                     74,
-                    c - if u.older || !u.offsets.is_empty() {
+                    c - if u
+                        .panel
+                        .as_ref()
+                        .map_or(u.older || !u.offsets.is_empty(), |v| {
+                            v.text.more || !v.offsets.is_empty()
+                        }) {
                         270
                     } else {
                         150

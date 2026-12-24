@@ -24,6 +24,26 @@
 4. 标题检索打开整段历史，正文检索只显示符合关键词的用户和助手消息。清空关键词再搜索和选择即可查看上下文。消息按 sequence 或 created_at 排序，同值按 created_at 和行号排序。单页最多 100 条或 256 KiB，单条超过 64 KiB 显示占位且不参与正文搜索。用「更早」「较新」翻页，按实际消费的行数移动。返回同一段历史保留草稿和新消息。
 5. 当前阅读项由独立 Entry 持有，切换列表页不会把右侧内容错配到新标题。筛选失败保留旧结果。切换历史智能体成功后清理旧上下文。选中文本点击引用只写入草稿，发送仍单独确认。正文扫描是本机线性检索，未建索引，超大库可能较慢。
 
+## 子任务历史
+
+从原会话点「子任务」。左侧按创建时间升序和 ID 排列，每页四项。「只看失败」筛选 error。running 表示制作备份时的状态，不能据此判断任务仍在运行。点击「返回对话」复原原会话、原消息页和草稿。单个任务的说明仅显示前 2048 个字符，名称最多 80 个字符。查看页关闭发送、模型、登录、引用、保存和本机执行入口。
+
+| 入口 | 责任 | 核对方式 |
+|---|---|---|
+| src/main/subagentRunStore.ts、subagentMessageStore.ts | 旧版运行归属、状态、消息顺序和落盘标识 | 对照 libs/agentEngine/subagent/tracker.ts、sessionMaterializer.ts |
+| rust/control/src/archive/runs.rs | runs 按父会话隔离、排除重复运行 ID。run_messages 确定唯一来源，复用 archive.rs 的只读文本投影和分页 | src/archive/tests.rs 覆盖跨父、错键、重复引用、未提交、视图和分页 |
+| rust/control/src/desktop/chat/delegation.rs | Panel 独立持有列表、选择项、偏移栈和只读消息。界面线程只应用成功结果 | chat_check.py 通过真实控件检查筛选、来源、草稿和父会话返回 |
+| desktop/chat/view.rs、transcript.rs | 隐藏输入框，区分任务输入和子智能体，展示任务来源、说明和历史状态 | 进入面板后不把历史任务加入原会话的 history |
+
+读取顺序如下。
+
+1. 只接受普通表，按运行 ID 精确匹配，messages_persisted 为 1 且存在消息时只读 subagent_messages。即使所有记录都是工具消息，也不转而取另一份正文。
+2. 否则核对 child_cowork_session_id、parent_session_id、agent_id、session_key 与 claude_session_id，子会话和反向关联必须唯一。全部符合才从 cowork_messages 读取。
+3. 无可靠来源时保留任务信息，标记「无可核验的消息」。不会拼接两份历史，也不会连接网关补齐或重放操作。结构异常时保留前一视图。关联校验只检查一致性，不证明备份可信。
+4. 原生预览尚未提供子任务创建、实时调度、重试和取消。归档数据绝不能用作自动执行指令。当前只展示直接子任务。
+
+运行旧版对照测试可用 `npx vitest run src/main/coworkStore.test.ts src/main/libs/agentEngine/subagent/tracker.test.ts src/main/libs/agentEngine/subagent/sessionMaterializer.test.ts`。Rust 与窗口测试命令见下文。
+
 ## 后台契约
 
 | 接口 | 后台实现 | 桌面依赖 |
@@ -44,7 +64,7 @@
 | 会话 | cowork_sessions、cowork_messages、cowork_session_capsules、cowork_config | src/main/coworkStore.ts | 标题和普通消息只读，摘要、分叉、目标、附件与工具回放未迁移 |
 | 技能与插件 | kv.skills_state、user_plugins、磁盘目录 | src/main/skills/skillManager.ts | 检查键和表，未执行插件，数据库副本不含磁盘技能目录 |
 | MCP | mcp_servers、mcp_launch_resolutions | src/main/libs/mcpBridgeServer.ts | 检查结构和引用，不启动服务器 |
-| 智能体 | agents、subagent_runs、subagent_messages | src/main/subagentRunStore.ts、subagentMessageStore.ts | 可切换会话归属，未调度子智能体 |
+| 智能体 | agents、subagent_runs、subagent_messages | src/main/subagentRunStore.ts、subagentMessageStore.ts | 历史分组、直接子任务、状态、失败筛选与消息查看可用，未调度子智能体 |
 | 记忆 | user_memories、user_memory_sources、外部 events.jsonl | src/main/libs/advancedMemory.ts | 检查关系，外部文件需独立备份和只读核对 |
 | 即时通信 | im_config、im_session_mappings | src/main/im/imStore.ts | 检查会话关联，不接收或发送消息 |
 | 定时 | scheduled_task_meta、scheduled_tasks、scheduled_task_runs | src/main/libs/openclawCronLegacyMigration.ts、libs/dataMigration/dataMigrationService.ts | 仅旧库结构和运行记录关联。缺旧表不能推断没有外部定时任务，不注册或重放 |
@@ -68,4 +88,4 @@ python window_check.py target/release/wulu.exe
 
 在桌面仓库根目录安装匹配当前 Node ABI 的 better-sqlite3 后运行 `npx vitest run src/main/coworkStore.test.ts`，对照深页、置顶、字面量和智能体筛选。GitHub 工作流 .github/workflows/memory-shadow.yml 分离 Node 基线与四个平台构建，逐次检查日志和实际产物。
 
-本批没有数据库升级脚本。退出预览，保留原库、独立副本、外部记忆目录和本机加密库，再启动 2380fd9 对应版本即可回退。旧版本不识别 inventory 字段。需要回退源码时仅在该批补丁对应的干净树上先执行 git apply -R --check，再反向应用。不要将测试库、旧凭据或本机加密库提交到仓库。
+本批没有数据库升级脚本。退出预览，保留原库、独立副本、外部记忆目录和本机加密库，再启动 3d30fc0 对应版本即可回退。该版本忽略子任务查看入口。需要回退源码时仅在该批补丁对应的干净树上先执行 git apply -R --check，再反向应用。不要将测试库、旧凭据或本机加密库提交到仓库。

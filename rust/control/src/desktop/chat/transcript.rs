@@ -48,12 +48,24 @@ pub(super) unsafe fn render(h: HWND, last: bool) {
                 content.push(13)
             }
             let start = content.len();
-            content.extend(if user { "你" } else { "伍陆" }.encode_utf16());
+            let role = match (u.panel.is_some(), user) {
+                (true, true) => "任务输入",
+                (true, false) => "子智能体",
+                (false, true) => "你",
+                (false, false) => "伍陆",
+            };
+            content.extend(role.encode_utf16());
             let header = content.len();
             content.push(13);
             content.extend(s.replace("\r\n", "\n").replace('\n', "\r").encode_utf16());
             styles.push((start, header, content.len(), user, archived))
         };
+        if let Some(p) = &u.panel {
+            for (user, s) in &p.text.lines {
+                line(*user, s, true)
+            }
+            return;
+        }
         for (user, s) in &u.original {
             line(*user, s, true)
         }

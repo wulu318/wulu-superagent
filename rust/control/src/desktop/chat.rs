@@ -3,6 +3,9 @@
 use super::{cloud, gui::wide};
 use crate::archive::{Archive, Catalog, Entry, Transcript, PAGE_SIZE as COUNT};
 mod browse;
+mod delegation;
+const RUNS: i32 = 234;
+const DETAIL: i32 = 235;
 use std::sync::{Arc, Mutex};
 mod shelf;
 mod transcript;
@@ -57,6 +60,7 @@ type Book = Arc<Mutex<Archive>>;
 enum Update {
     Book(Archive),
     Catalog(Catalog),
+    Runs(delegation::Panel),
     Page(Entry, Vec<usize>, Transcript),
     Local(String),
     Progress(String),
@@ -79,6 +83,7 @@ struct Ui {
     book: Option<Book>,
     agents: Vec<String>,
     catalog: Catalog,
+    panel: Option<delegation::Panel>,
     active: Option<Entry>,
     offsets: Vec<usize>,
     older: bool,
@@ -138,12 +143,20 @@ unsafe fn enable(h: HWND) {
             !u.models.is_empty(),
         )
     });
+    let browsing = UI.with_borrow(|u| u.panel.is_some());
     for id in [
         LOGIN, REFRESH, FORGET, MODELS, CLEAR, SEND, INPUT, PAUSE, TAKE, LOCAL, LOAD, PREV, NEXT,
         CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP, SAVE, RESTORE, ERASE, AGENT, PIN, FIND,
-        BODY, OLDER, NEWER,
+        BODY, OLDER, NEWER, RUNS,
     ] {
         let yes = match id {
+            _ if browsing => {
+                !busy
+                    && matches!(
+                        id,
+                        RUNS | FIRST..=LAST | PIN | PREV | NEXT | OLDER | NEWER | CLOSE
+                    )
+            }
             SEND => !busy && ready,
             PAUSE | TAKE => sending,
             _ => !busy,
@@ -189,6 +202,7 @@ unsafe fn run(
 unsafe fn clear(h: HWND) {
     UI.with_borrow_mut(|u| {
         u.history.clear();
+        u.panel = None;
         u.active = None;
         u.offsets.clear();
         u.older = false;
@@ -196,6 +210,7 @@ unsafe fn clear(h: HWND) {
         u.shown.clear()
     });
     label(h, HISTORY, "");
+    label(h, DETAIL, "");
     label(h, INPUT, "");
 }
 unsafe fn release(h: HWND) {
@@ -237,6 +252,7 @@ unsafe fn tick(h: HWND) {
         u.copying = false
     });
     match result {
+        Ok(Update::Runs(p)) => delegation::show(h, p),
         Ok(Update::Book(book)) => {
             release(h);
             let limited = book.more_agents;
@@ -327,7 +343,14 @@ unsafe fn tick(h: HWND) {
         _ => {}
     }
     enable(h);
-    SetFocus(GetDlgItem(h, INPUT));
+    SetFocus(GetDlgItem(
+        h,
+        if UI.with_borrow(|u| u.panel.is_some()) {
+            HISTORY
+        } else {
+            INPUT
+        },
+    ));
 }
 unsafe fn confirm(h: HWND, msg: &str) -> bool {
     MessageBoxW(
@@ -343,6 +366,12 @@ unsafe fn command(h: HWND, id: i32) {
     }
     let demo = UI.with_borrow(|u| u.fixture);
     match id {
+        RUNS => delegation::navigate(h, id),
+        FIRST..=LAST | OLDER | NEWER | PIN | PREV | NEXT
+            if UI.with_borrow(|u| u.panel.is_some()) =>
+        {
+            delegation::navigate(h, id)
+        }
         SAVE | RESTORE | ERASE => {
             if let Err(msg) = shelf::action(h, id) {
                 status(h, msg)
@@ -674,7 +703,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             return 1;
         }
         WM_COMMAND
-            if (201..=233).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
+            if (201..=234).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
         {
             command(h, a as i32)
         }

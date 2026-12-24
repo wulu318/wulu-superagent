@@ -2,6 +2,7 @@
 //! provider settings, auth records, system prompts, or message metadata.
 use rusqlite::{Connection, Error, OpenFlags, Result};
 use std::path::Path;
+pub mod runs;
 
 pub struct Archive {
     db: Connection,
@@ -163,16 +164,24 @@ impl Archive {
     /// Offset counts only rows represented on preceding pages, even when
     /// the byte budget cut a page short before the 100-message limit.
     pub fn messages(&self, item: &Entry, offset: usize) -> Result<Transcript> {
+        self.read_lines(&item.id, &item.needle, offset, false)
+    }
+    fn read_lines(&self, id: &str, needle: &str, offset: usize, run: bool) -> Result<Transcript> {
         let offset = i64::try_from(offset).map_err(|_| Error::InvalidQuery)?;
-        let mut stmt=self.db.prepare("SELECT type,CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END
-         FROM cowork_messages WHERE session_id=?1 COLLATE BINARY AND type COLLATE BINARY IN ('user','assistant') AND typeof(content)='text'
+        let (table, key) = if run {
+            ("subagent_messages", "run_id")
+        } else {
+            ("cowork_messages", "session_id")
+        };
+        let mut stmt=self.db.prepare(&format!("SELECT type,CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END
+         FROM {table} WHERE {key}=?1 COLLATE BINARY AND type COLLATE BINARY IN ('user','assistant') AND typeof(content)='text'
          AND (?2='' OR (length(CAST(content AS BLOB))<=65536 AND instr(lower(content),lower(?2))>0))
-         ORDER BY COALESCE(sequence,created_at) DESC,created_at DESC,ROWID DESC LIMIT 101 OFFSET ?3")?;
+         ORDER BY COALESCE(sequence,created_at) DESC,created_at DESC,ROWID DESC LIMIT 101 OFFSET ?3"))?;
         let mut more = false;
         let mut lines = vec![];
         let mut size = 0;
         let mut shortened = false;
-        for row in stmt.query_map((&item.id, &item.needle, offset), |r| {
+        for row in stmt.query_map((id, needle, offset), |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
         })? {
             let (role, text) = row?;
@@ -211,7 +220,11 @@ impl Archive {
  ('b','user','这次封面想以海为主题。',1,1),('c','user','整理这一周完成的工作。',1,1);
  INSERT INTO cowork_sessions VALUES('d','长对话 · 产品访谈','main',0,NULL,1,1),('e','每周读书会','main',0,NULL,1,0),('f','选题整理','editor',0,NULL,1,1);
  INSERT INTO cowork_messages VALUES('f','user','编辑专用笔记',1,1),('d','tool','隐藏工具内容',0,0);
- WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<102) INSERT INTO cowork_messages SELECT 'd','user','访谈记录 '||i,i,i FROM n;")?;
+ WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<102) INSERT INTO cowork_messages SELECT 'd','user','访谈记录 '||i,i,i FROM n;
+ CREATE TABLE subagent_runs(id,parent_session_id,agent_id,label,task,status,created_at,messages_persisted);
+ CREATE TABLE subagent_messages(run_id,type,content,sequence,created_at);
+ INSERT INTO subagent_runs VALUES('r1','a','editor','展签校对','为开放日展览校对展签。','done',1,1),('r2','a','review','清单复核','核对现场物料。','error',2,0);
+ INSERT INTO subagent_messages VALUES('r1','assistant','已完成开放日展签校对。',2,2),('r1','user','检查展签',1,1),('r1','tool','PRIVATE',3,3),('r2','user','UNCOMMITTED',1,1);")?;
         Self::index(db)
     }
 }
