@@ -128,6 +128,7 @@ contextBridge.exposeInMainWorld('electron', {
     },
   },
   kits: {
+    takeOverComputer: (): Promise<void> => ipcRenderer.invoke('kits:takeOverComputer'),
     fetchStore: () => ipcRenderer.invoke('kits:fetchStore'),
     install: (params: {
       kitId: string;

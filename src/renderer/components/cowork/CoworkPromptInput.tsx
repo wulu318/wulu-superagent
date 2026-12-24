@@ -9,6 +9,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { ArrowUpIcon, FolderIcon } from '@heroicons/react/24/solid';
 import { AuthSubscriptionStatus } from '@shared/auth/constants';
+import { ComputerUseKitId } from '@shared/computerUse/constants';
 import {
   BrowserAnnotationScreenshotStatus,
   type CoworkBrowserAnnotationBatch,
@@ -25,10 +26,10 @@ import {
   CoworkGoalStatus,
   formatCoworkGoalUsage,
 } from '../../../shared/cowork/goal';
-import { CoworkPermissionMode, type CoworkPermissionMode as CoworkPermissionModeType } from '../../../shared/cowork/permissions';
 import {
   formatCoworkImageAttachmentLimit,
 } from '../../../shared/cowork/imageAttachments';
+import { CoworkPermissionMode, type CoworkPermissionMode as CoworkPermissionModeType } from '../../../shared/cowork/permissions';
 import { isPlanImplementationApproval } from '../../../shared/cowork/planMode';
 import type { CoworkSelectedTextSnippet } from '../../../shared/cowork/selectedText';
 import {
@@ -3799,6 +3800,23 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
             {isStreaming ? (
               <div className="flex flex-shrink-0 items-center gap-3">
                 {contextUsageControl}
+                {installedKits[ComputerUseKitId.BuiltIn] && (
+                  <button
+                    type="button"
+                    className="rounded-full border border-current px-3 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:ring-primary"
+                    title={i18nService.t('computerTakeoverHint')}
+                    aria-label={i18nService.t('computerTakeoverHint')}
+                    onClick={() => {
+                      void window.electron.kits.takeOverComputer().then(
+                        () => showToast(i18nService.t('computerTakeoverDone')),
+                        () => showToast(i18nService.t('computerTakeoverError')),
+                      );
+                      handleStopClick();
+                    }}
+                  >
+                    {i18nService.t('computerTakeover')}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleStopClick}

@@ -652,6 +652,7 @@ interface IElectronAPI {
     onChanged: (callback: () => void) => () => void;
   };
   kits: {
+    takeOverComputer: () => Promise<void>;
     fetchStore: () => Promise<{ success: boolean; data?: string; error?: string }>;
     install: (params: {
       kitId: string;

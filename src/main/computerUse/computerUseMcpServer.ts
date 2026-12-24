@@ -143,6 +143,11 @@ export function resolveComputerUseMcpServer(
     [ComputerUseMcpEnv.SdkRoot]: sdkRoot,
     [ComputerUseMcpEnv.ZodRoot]: zodRoot,
   };
+  // Only opt in to a local developer build. Never resolve a binary from model arguments.
+  if (!app.isPackaged && process.env.WULU_CONTROL_PREVIEW === '1') {
+    const binary = path.join(app.getAppPath(), 'rust', 'control', 'target', 'release', 'wulu-control.exe');
+    if (isFile(binary)) env.WULU_CONTROL_PREVIEW_BIN = binary;
+  }
   if (!systemNodePath) {
     env.ELECTRON_RUN_AS_NODE = '1';
   }
@@ -156,7 +161,9 @@ export function resolveComputerUseMcpServer(
   };
 }
 
-const COMPUTER_USE_MCP_SERVER_SCRIPT = String.raw`import { existsSync } from 'node:fs';
+const COMPUTER_USE_MCP_SERVER_SCRIPT = String.raw`import { existsSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -238,6 +245,7 @@ function isDeniedApp(app, displayName) {
 }
 
 async function askUserApproval(request) {
+  assertHelperTurnActive();
   const meta = request?.meta && typeof request.meta === 'object' ? request.meta : {};
   const toolParams = meta.tool_params && typeof meta.tool_params === 'object' ? meta.tool_params : {};
   const app = normalizeAppLabel(toolParams.app);
@@ -245,7 +253,7 @@ async function askUserApproval(request) {
     meta.tool_params_display?.[0]?.value || toolParams.app || request?.message,
   );
 
-  if (isDeniedApp(app, displayName)) {
+  if (app === 'Unknown app' || isDeniedApp(app, displayName)) {
     throw new Error('Computer Use is not allowed to control this app: ' + displayName);
   }
 
@@ -254,6 +262,15 @@ async function askUserApproval(request) {
     return { action: 'accept' };
   }
 
+  const question = 'Allow Computer Use to use "' + displayName + '"?';
+  await confirmControl(question, app);
+  assertHelperTurnActive();
+  approvedApps.add(app);
+  requestMeta[APPROVED_APP_META_KEY] = app;
+  return { action: 'accept' };
+}
+
+async function confirmControl(question, detail) {
   const response = await fetch(askUserUrl, {
     method: 'POST',
     headers: {
@@ -264,10 +281,10 @@ async function askUserApproval(request) {
       questions: [{
         title: 'Computer Use',
         subtitle: 'Computer Use wants to control a Windows application.',
-        question: 'Allow Computer Use to use "' + displayName + '"?',
+        question,
         options: [
-          { label: 'Allow', description: app },
-          { label: 'Deny', description: 'Do not allow this app.' },
+          { label: 'Deny', description: 'Keep control with me' },
+          { label: 'Allow', description: detail },
         ],
       }],
     }),
@@ -278,13 +295,9 @@ async function askUserApproval(request) {
   }
 
   const body = await response.json();
-  const answer = Object.values(body.answers || {})[0];
-  if (body.behavior === 'allow' && String(answer || '').toLowerCase() !== 'deny') {
-    approvedApps.add(app);
-    requestMeta[APPROVED_APP_META_KEY] = app;
-    return { action: 'accept' };
+  if (body.behavior !== 'allow' || body.answers?.[question] !== 'Allow') {
+    throw new Error('Computer Use requires explicit approval.');
   }
-  throw new Error('Computer Use was not approved to use ' + displayName);
 }
 
 globalThis.nodeRepl = {
@@ -304,8 +317,24 @@ function isComputerUseStoppedError(error) {
   return error instanceof Error && error.message.includes('physical Escape key');
 }
 
-function renewHelperTurn() {
-  requestMeta.turn_id = createHelperTurnId();
+let stopped = false;
+let busy = false;
+let acceptedGeneration = null;
+function manualGeneration() {
+  try {
+    const value = readFileSync(path.join(helperStateHome, 'manual-control'), 'utf8');
+    if (!/^[a-f0-9-]{36}$/.test(value)) throw new Error('Invalid takeover marker');
+    return value;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    stopControl();
+    throw new Error('Cannot verify control status.');
+  }
+}
+function stopControl() {
+  stopped = true;
+  approvedApps.clear();
+  delete requestMeta[APPROVED_APP_META_KEY];
 }
 
 function helperPathPart(value) {
@@ -325,7 +354,12 @@ function hasHelperInterruptMarker() {
 }
 
 function assertHelperTurnActive() {
-  if (hasHelperInterruptMarker()) {
+  if (manualGeneration() !== acceptedGeneration) {
+    stopControl();
+    throw new Error('User took over. Stop this task. Resume only on a new user request.');
+  }
+  if (stopped || hasHelperInterruptMarker()) {
+    stopControl();
     throw new Error(STOPPED_BY_USER_MESSAGE);
   }
 }
@@ -404,18 +438,105 @@ function stateToContent(state) {
 
 function registerTool(name, description, inputSchema, handler) {
   server.registerTool(name, { description, inputSchema }, async (args) => {
+    if (busy) return { isError: true, content: textContent('Computer Use busy. No action queued.') };
+    busy = true;
     try {
+      if (name === 'resume_control') {
+        const generation = manualGeneration();
+        if (!stopped && !hasHelperInterruptMarker() && generation === acceptedGeneration) return successText('Already active.');
+        stopControl();
+        await confirmControl('恢复电脑操作？之前的应用权限已清除。', 'Resume with fresh permissions');
+        if (manualGeneration() !== generation) throw new Error('New takeover superseded approval.');
+        acceptedGeneration = generation;
+        requestMeta.turn_id = createHelperTurnId();
+        stopped = false;
+        return successText('Control resumed. Observe the window again before acting.');
+      }
       assertHelperTurnActive();
-      return await handler(args || {});
+      const result = await handler(args || {});
+      assertHelperTurnActive();
+      return result;
     } catch (error) {
       const result = {
         content: textContent(error instanceof Error ? error.message : String(error)),
         isError: true,
       };
       if (isComputerUseStoppedError(error)) {
-        renewHelperTurn();
+        stopControl();
       }
       return result;
+    } finally {
+      busy = false;
+    }
+  });
+}
+
+registerTool('resume_control', 'Only after the user requests resumption in a new turn. Requires fresh human approval. Never retry automatically.', {}, async () => {});
+
+// Developer preview. The model cannot submit controller events or choose the executable.
+if (env.WULU_CONTROL_PREVIEW_BIN) {
+  registerTool('ensure_notepad_window', 'Check for a Notepad window. If absent ask once to start Notepad and verify. Do not retry an uncertain launch.', {}, async () => {
+    const child = spawn(env.WULU_CONTROL_PREVIEW_BIN, [], {
+      windowsHide: true, stdio: ['pipe','pipe','ignore'], env: { SystemRoot: env.SystemRoot || '' },
+    });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    let failed = false;
+    child.on('error', () => { failed = true; });
+    child.stdin.on('error', () => { failed = true; });
+    async function step(event) {
+      assertHelperTurnActive();
+      if (failed) throw new Error('Control unavailable.');
+      child.stdin.write(JSON.stringify(event) + '\n');
+      let timer;
+      try {
+        const line = await Promise.race([lines.next(), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Control timeout.')), 3000);
+        })]);
+        if (line.done || failed) throw new Error('Control stopped.');
+        const state = JSON.parse(line.value);
+        if (state.app !== 'notepad.exe') throw new Error('Invalid target.');
+        assertHelperTurnActive();
+        return state;
+      } finally { clearTimeout(timer); }
+    }
+    async function present() {
+      assertHelperTurnActive();
+      const raw = await client.list_windows();
+      const windows = Array.isArray(raw) ? raw : raw?.windows;
+      if (!Array.isArray(windows) || windows.some(w => !w || typeof w.app !== 'string')) {
+        throw new Error('Cannot verify window list.');
+      }
+      return windows.some(w => path.win32.basename(w.app).toLowerCase() === 'notepad.exe');
+    }
+    try {
+      let state = await step({event:'start', app:'notepad.exe'});
+      if (state.phase !== 'observe') throw new Error('Expected observation.');
+      state = await step({event:'seen', seq:state.seq, present:await present()});
+      if (state.phase === 'confirm') {
+        await confirmControl('未找到记事本窗口。启动 notepad.exe 一次并检查窗口？', '不输入文字，不保存文件。');
+        // A window may have appeared while the user was deciding.
+        if (await present()) {
+          state = await step({event:'seen',seq:state.seq,present:true});
+        } else {
+          state = await step({event:'allow',seq:state.seq});
+          if (state.phase !== 'launch') throw new Error('Launch denied.');
+          await client.launch_app({app:'notepad.exe'});
+          state = await step({event:'launched',seq:state.seq});
+          if (state.phase !== 'verify') throw new Error('Expected verification.');
+          let visible = false;
+          for (const delay of [0,100,250,500,1000]) {
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+            visible = await present();
+            if (visible) break;
+          }
+          state = await step({event:'seen',seq:state.seq,present:visible});
+        }
+      }
+      if (state.phase !== 'done') throw new Error('Window unverified. Do not repeat launch.');
+      return successText(state);
+    } finally {
+      child.stdin.end();
+      child.kill();
     }
   });
 }
@@ -431,6 +552,11 @@ registerTool('list_apps', 'List installed and recently used Windows apps, includ
 registerTool('launch_app', 'Launch a Windows app by id returned from list_apps or by explicit .exe path.', {
   app: z.string().min(1),
 }, async (args) => {
+  if (isDeniedApp(args.app, args.app) || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(args.app)) {
+    throw new Error('Application launch denied.');
+  }
+  await confirmControl('启动应用 “' + args.app + '” ？', 'Launch once');
+  assertHelperTurnActive();
   await client.launch_app(args);
   return successText('App launch requested.');
 });

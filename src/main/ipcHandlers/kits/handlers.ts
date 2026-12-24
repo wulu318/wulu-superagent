@@ -27,6 +27,7 @@ import {
   resolveComputerUseKitBundleUrl,
 } from '../../computerUse/computerUseKit';
 import {
+  ensureComputerUseHelperStateHome,
   installComputerUseRuntime,
   uninstallComputerUseRuntime,
 } from '../../computerUse/computerUseRuntime';
@@ -252,6 +253,14 @@ export function registerKitHandlers(deps: KitHandlerDeps): void {
   });
 
   // List installed kits
+  ipcMain.handle('kits:takeOverComputer', () => {
+    const home = ensureComputerUseHelperStateHome();
+    const generation = crypto.randomUUID();
+    const tmp = path.join(home, generation + '.tmp');
+    fs.writeFileSync(tmp, generation, { flag: 'wx' });
+    fs.renameSync(tmp, path.join(home, 'manual-control'));
+  });
+
   ipcMain.handle('kits:listInstalled', () => {
     try {
       const map = getStore().get<InstalledKitsMap>(KITS_INSTALLED_KEY) ?? {};

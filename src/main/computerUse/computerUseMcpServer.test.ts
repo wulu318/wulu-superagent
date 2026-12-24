@@ -127,7 +127,7 @@ describe('resolveComputerUseRuntimePaths', () => {
     expect(config.strings?.escToCancel).toBe('按 Esc 取消');
   });
 
-  test('reports Escape cancellation before renewing the helper turn', () => {
+  test('keeps Escape latched until explicit resumption', () => {
     const scriptPath = ensureComputerUseMcpServerScript();
     const script = fs.readFileSync(scriptPath, 'utf8');
 
@@ -142,8 +142,9 @@ describe('resolveComputerUseRuntimePaths', () => {
     expect(script).toContain('function hasHelperInterruptMarker()');
     expect(script).toContain('function assertHelperTurnActive()');
     expect(script).toContain('assertHelperTurnActive();');
-    expect(script).toContain('function renewHelperTurn()');
-    expect(script).toContain('renewHelperTurn();');
+    expect(script).toContain('function stopControl()');
+    expect(script).toContain("registerTool('resume_control'");
+    expect(script).not.toContain('renewHelperTurn();');
     expect(script).not.toContain('function ensureFreshHelperTurn()');
     expect(script).toContain('function isComputerUseStoppedError(error)');
     expect(script).toContain("error.message.includes('physical Escape key')");
