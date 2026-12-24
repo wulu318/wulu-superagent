@@ -83,6 +83,14 @@ jobs:
           control=target/release/wulu-control
           if [[ "$RUNNER_OS" = Windows ]]; then control="$control.exe"; fi
           cp "$control" ../../evidence/
+          snapshot=target/release/wulu-snapshot
+          if [[ "$RUNNER_OS" = Windows ]]; then snapshot="$snapshot.exe"; fi
+          cp "$snapshot" ../../evidence/
+          if [[ "$RUNNER_OS" = Windows && "$RUNNER_ARCH" = X64 ]]; then
+            cp target/release/wulu.exe ../../evidence/
+            python window_check.py target/release/wulu.exe
+            python chat_check.py target/release/wulu.exe
+          fi
           mkdir "$RUNNER_TEMP/control-tests"
           cp ../../src/main/computerUse/{computerUseMcpServer.ts,control.integration.mjs} "$RUNNER_TEMP/control-tests/"
           npm install --prefix "$RUNNER_TEMP/control-tests" --ignore-scripts --no-audit --no-fund @modelcontextprotocol/sdk@1.27.1 zod@4

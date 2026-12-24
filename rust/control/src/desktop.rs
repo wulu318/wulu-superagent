@@ -1,4 +1,16 @@
 //! Trusted host commands only. No shell, paths, application names or document content on input.
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+mod audit;
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+mod chat;
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+mod cloud;
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+pub mod gui;
 use super::{Input, Phase, Task};
 use serde::Deserialize;
 use std::io::{self, BufRead, Read, Write};
@@ -93,7 +105,7 @@ mod windows {
         }
     }
 }
-fn apply(task: &mut Task, request: Request, desktop: &mut impl Desktop) -> io::Result<()> {
+fn apply(task: &mut Task, request: Request, desktop: &mut dyn Desktop) -> io::Result<()> {
     use Command::*;
     let seq = task.seq;
     if request.seq != seq {

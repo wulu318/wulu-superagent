@@ -3,8 +3,20 @@ name = "wulu-control"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "wulu-control"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+wasmi = { version = "0.46.0", default-features = false, features = ["std"] }
+zeroize = "1"
+rusqlite = { version = "0.44", features = ["bundled","backup"] }
 
+[target."cfg(windows)".dependencies]
+wulu-memory = { path = "../memory" }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_Networking_WinHttp", "Win32_Security_Credentials", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse"] }
+
+
+
+[dev-dependencies]
+wat = "1"
