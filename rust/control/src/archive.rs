@@ -2,6 +2,7 @@
 //! provider settings, auth records, system prompts, or message metadata.
 use rusqlite::{Connection, Error, OpenFlags, Result};
 use std::path::Path;
+pub mod context;
 pub mod runs;
 
 pub struct Archive {
@@ -53,6 +54,14 @@ fn clean(s: &str) -> String {
         .collect()
 }
 impl Archive {
+    fn has_field(&self, table: &str, col: &str) -> Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo(?,'main') WHERE name=? AND hidden=0)",
+            [table, col],
+            |r| r.get(0),
+        )
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.execute_batch("PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;PRAGMA busy_timeout=500;PRAGMA temp_store=MEMORY; BEGIN")?;

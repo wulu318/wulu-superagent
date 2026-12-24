@@ -24,6 +24,14 @@
 4. 标题检索打开整段历史，正文检索只显示符合关键词的用户和助手消息。清空关键词再搜索和选择即可查看上下文。消息按 sequence 或 created_at 排序，同值按 created_at 和行号排序。单页最多 100 条或 256 KiB，单条超过 64 KiB 显示占位且不参与正文搜索。用「更早」「较新」翻页，按实际消费的行数移动。返回同一段历史保留草稿和新消息。
 5. 当前阅读项由独立 Entry 持有，切换列表页不会把右侧内容错配到新标题。筛选失败保留旧结果。切换历史智能体成功后清理旧上下文。选中文本点击引用只写入草稿，发送仍单独确认。正文扫描是本机线性检索，未建索引，超大库可能较慢。
 
+## 会话目标、用量与分叉
+
+打开任意旧会话后点「目标与分叉」。菜单首项展示目标快照、状态、用量、预算、续行轮数及状态说明。来源和直接分叉按同一智能体隔离，每页 12 个分叉。切换前检查草稿和未保存消息。侧栏保留原查询，关联对话打开完整历史第一页，不沿用正文关键词。
+
+旧版基线为 src/shared/cowork/goal.ts、constants.ts 和 src/main/coworkStore.ts。rust/control/src/archive/context.rs 解析 goal_json，desktop/chat/context.rs 负责菜单和确认。只接受六种已知状态、非空 ID 和目标、有限的创建与更新时间。计数向下取整且不低于零。单条 JSON 上限 64 KiB，目标和状态说明分别截取前 800 个字符。不读取工作树路径、Git 引用或系统提示。缺列和损坏目标分别处理，仍可浏览历史。
+
+只跟随 conversation 和 worktree 两种显式标识，排除自身和重复 ID，不将普通子智能体关系当作分叉。每次只查一层。打开记录不创建分支、切换工作树、调用模型或续跑旧目标。当前未提供在线预算扣费、修改目标或恢复执行。
+
 ## 子任务历史
 
 从原会话点「子任务」。左侧按创建时间升序和 ID 排列，每页四项。「只看失败」筛选 error。running 表示制作备份时的状态，不能据此判断任务仍在运行。点击「返回对话」复原原会话、原消息页和草稿。单个任务的说明仅显示前 2048 个字符，名称最多 80 个字符。查看页关闭发送、模型、登录、引用、保存和本机执行入口。
@@ -61,7 +69,7 @@
 
 | 模块 | 表或外部存储 | 旧版入口 | 当前完成度 |
 |---|---|---|---|
-| 会话 | cowork_sessions、cowork_messages、cowork_session_capsules、cowork_config | src/main/coworkStore.ts | 标题和普通消息只读，摘要、分叉、目标、附件与工具回放未迁移 |
+| 会话 | cowork_sessions、cowork_messages、cowork_session_capsules、cowork_config | src/main/coworkStore.ts | 已支持普通消息、目标和分叉只读导航，摘要、附件与工具回放未迁移 |
 | 技能与插件 | kv.skills_state、user_plugins、磁盘目录 | src/main/skills/skillManager.ts | 检查键和表，未执行插件，数据库副本不含磁盘技能目录 |
 | MCP | mcp_servers、mcp_launch_resolutions | src/main/libs/mcpBridgeServer.ts | 检查结构和引用，不启动服务器 |
 | 智能体 | agents、subagent_runs、subagent_messages | src/main/subagentRunStore.ts、subagentMessageStore.ts | 历史分组、直接子任务、状态、失败筛选与消息查看可用，未调度子智能体 |
@@ -88,4 +96,4 @@ python window_check.py target/release/wulu.exe
 
 在桌面仓库根目录安装匹配当前 Node ABI 的 better-sqlite3 后运行 `npx vitest run src/main/coworkStore.test.ts`，对照深页、置顶、字面量和智能体筛选。GitHub 工作流 .github/workflows/memory-shadow.yml 分离 Node 基线与四个平台构建，逐次检查日志和实际产物。
 
-本批没有数据库升级脚本。退出预览，保留原库、独立副本、外部记忆目录和本机加密库，再启动 3d30fc0 对应版本即可回退。该版本忽略子任务查看入口。需要回退源码时仅在该批补丁对应的干净树上先执行 git apply -R --check，再反向应用。不要将测试库、旧凭据或本机加密库提交到仓库。
+本批没有数据库升级脚本。退出预览，保留原库、独立副本、外部记忆目录和本机加密库，再启动 51a53d9 对应版本可回退目标与分叉导航。回到 3d30fc0 可同时回退子任务查看入口。需要回退源码时仅在该批补丁对应的干净树上先执行 git apply -R --check，再反向应用。不要将测试库、旧凭据或本机加密库提交到仓库。

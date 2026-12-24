@@ -211,3 +211,67 @@ fn missing_optional_tables_and_views() {
         runs::Source::Unavailable
     );
 }
+
+const FORKS: &str = r#"
+ALTER TABLE cowork_sessions ADD COLUMN goal_json;
+ALTER TABLE cowork_sessions ADD COLUMN fork_mode;
+ALTER TABLE cowork_sessions ADD COLUMN parent_session_id;
+INSERT INTO cowork_sessions VALUES('p','Parent','main',1,1,0,0,'{"id":"g","objective":"Ship","status":"paused","createdAt":1,"updatedAt":3,"tokensUsed":325.9,"tokenBudget":1000,"continuationTurns":2,"lastStatusNote":"Waiting","extra":"SECRET"}',NULL,NULL),
+('c','Child',NULL,0,NULL,1,1,'bad','conversation','p'),('wrong','Other','editor',0,NULL,2,2,NULL,'worktree','p'),
+('task','Agent','main',0,NULL,3,3,NULL,'none','p'),('dup','Dup','main',0,NULL,4,4,NULL,'worktree','p'),('dup','Dup2','main',0,NULL,4,4,NULL,'worktree','p');
+"#;
+#[test]
+fn goals_and_fork_boundaries() {
+    use super::context::GoalRead;
+    let db = fixture(FORKS);
+    let root = db.context(&db.initial.rows[0], 0).unwrap();
+    assert_eq!(root.branches.len(), 1);
+    let summary = root.summary();
+    assert!(
+        summary.contains("325 / 1000")
+            && summary.contains("Waiting")
+            && !summary.contains("SECRET")
+    );
+    let child = db.context(&root.branches[0], 0).unwrap();
+    assert_eq!(child.goal, GoalRead::Invalid);
+    assert_eq!(child.mode, "会话分叉");
+    assert_eq!(child.parent.unwrap().id, "p");
+}
+#[test]
+fn goal_variants_and_legacy_optional_columns() {
+    use super::context::GoalRead;
+    let db = fixture("INSERT INTO cowork_sessions VALUES('a','Legacy',NULL,0,NULL,1,1);");
+    assert_eq!(
+        db.context(&db.initial.rows[0], 0).unwrap().goal,
+        GoalRead::Absent
+    );
+    for state in [
+        "active",
+        "paused",
+        "blocked",
+        "budget_limited",
+        "usage_limited",
+        "complete",
+        "fake",
+    ] {
+        let db = fixture(&FORKS.replace("paused", state).replace("325.9", "-2"));
+        let ctx = db.context(&db.initial.rows[0], 0).unwrap();
+        if state == "fake" {
+            assert_eq!(ctx.goal, GoalRead::Invalid)
+        } else {
+            assert!(ctx.summary().contains(" 0 / 1000"))
+        }
+    }
+}
+#[test]
+fn worktree_links_page_without_using_paths() {
+    let db=fixture(&format!("{FORKS} WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<15)
+      INSERT INTO cowork_sessions SELECT 'f'||i,'Task '||i,'main',0,NULL,1,i,NULL,'worktree','p' FROM n;"));
+    let root = &db.initial.rows[0];
+    let a = db.context(root, 0).unwrap();
+    let b = db.context(root, 1).unwrap();
+    assert!(a.more && !b.more);
+    assert_eq!(a.branches.len() + b.branches.len(), 16);
+    assert_eq!(db.context(&a.branches[0], 0).unwrap().mode, "工作树分叉");
+    assert!(db.context(root, usize::MAX).is_err());
+}

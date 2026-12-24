@@ -28,13 +28,6 @@ impl Archive {
     fn plain_table(&self, name: &str) -> Result<bool> {
         self.db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table' AND wr=0)",[name],|r|r.get(0))
     }
-    fn has_field(&self, table: &str, col: &str) -> Result<bool> {
-        self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo(?,'main') WHERE name=? AND hidden=0)",
-            [table, col],
-            |r| r.get(0),
-        )
-    }
     pub fn runs(&self, parent: &Entry, page: usize, failed_only: bool) -> Result<RunList> {
         let mut result = RunList {
             rows: vec![],

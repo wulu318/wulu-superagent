@@ -3,6 +3,8 @@
 use super::{cloud, gui::wide};
 use crate::archive::{Archive, Catalog, Entry, Transcript, PAGE_SIZE as COUNT};
 mod browse;
+mod context;
+const CONTEXT: i32 = 236;
 mod delegation;
 const RUNS: i32 = 234;
 const DETAIL: i32 = 235;
@@ -61,6 +63,7 @@ enum Update {
     Book(Archive),
     Catalog(Catalog),
     Runs(delegation::Panel),
+    Context(crate::archive::context::Context),
     Page(Entry, Vec<usize>, Transcript),
     Local(String),
     Progress(String),
@@ -147,7 +150,7 @@ unsafe fn enable(h: HWND) {
     for id in [
         LOGIN, REFRESH, FORGET, MODELS, CLEAR, SEND, INPUT, PAUSE, TAKE, LOCAL, LOAD, PREV, NEXT,
         CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP, SAVE, RESTORE, ERASE, AGENT, PIN, FIND,
-        BODY, OLDER, NEWER, RUNS,
+        BODY, OLDER, NEWER, RUNS, CONTEXT,
     ] {
         let yes = match id {
             _ if browsing => {
@@ -252,6 +255,7 @@ unsafe fn tick(h: HWND) {
         u.copying = false
     });
     match result {
+        Ok(Update::Context(info)) => context::show(h, info),
         Ok(Update::Runs(p)) => delegation::show(h, p),
         Ok(Update::Book(book)) => {
             release(h);
@@ -366,6 +370,7 @@ unsafe fn command(h: HWND, id: i32) {
     }
     let demo = UI.with_borrow(|u| u.fixture);
     match id {
+        CONTEXT => context::load(h, 0),
         RUNS => delegation::navigate(h, id),
         FIRST..=LAST | OLDER | NEWER | PIN | PREV | NEXT
             if UI.with_borrow(|u| u.panel.is_some()) =>
@@ -703,7 +708,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             return 1;
         }
         WM_COMMAND
-            if (201..=234).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
+            if ((201..=234).contains(&a) || a == CONTEXT as usize)
+                && b != 0
+                && GetDlgItem(h, a as i32) == b as HWND =>
         {
             command(h, a as i32)
         }

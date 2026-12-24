@@ -153,6 +153,7 @@ pub(super) unsafe fn build(h: HWND, instance: HINSTANCE) {
         (HISTORY, ""),
         (QUOTE, "引用选中内容"),
         (RUNS, "子任务"),
+        (CONTEXT, "目标与分叉"),
         (DETAIL, ""),
         (INPUT, ""),
         (LOCAL, "本机核算"),
@@ -372,6 +373,7 @@ pub(super) unsafe fn layout(h: HWND) {
     place(LOGIN, 12, b - 59, 111, 40, !panel);
     place(FORGET, 123, b - 59, 90, 40, !panel);
     place(MODELS, RAIL + 24, 17, 204, 35, !panel);
+    place(CONTEXT, RAIL + 240, 17, 133, 35, active && !panel);
     place(REFRESH, w - 127, 17, 103, 35, !panel);
     place(HISTORY, x, 119, c, b - 308, !empty);
     place(QUOTE, x + c - 145, 75, 145, 32, active && !panel);
@@ -449,7 +451,7 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
             || (id == BODY && u.catalog.filter.body)
         {
             TINT
-        } else if matches!(id, MODELS | LOCAL | PAUSE | TAKE | QUOTE) {
+        } else if matches!(id, MODELS | LOCAL | PAUSE | TAKE | QUOTE | CONTEXT) {
             SIDE
         } else {
             base
