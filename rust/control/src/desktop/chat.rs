@@ -3,7 +3,11 @@
 use super::{cloud, gui::wide};
 use crate::archive::{Archive, Transcript};
 use std::sync::{Arc, Mutex};
+mod shelf;
 mod transcript;
+const SAVE: i32 = 225;
+const RESTORE: i32 = 226;
+const ERASE: i32 = 227;
 pub(super) mod view;
 use crate::agent::{self, Gate, Provider, Result};
 use serde_json::{json, Value};
@@ -128,7 +132,7 @@ unsafe fn enable(h: HWND) {
     });
     for id in [
         LOGIN, REFRESH, FORGET, MODELS, CLEAR, SEND, INPUT, PAUSE, TAKE, LOCAL, LOAD, PREV, NEXT,
-        CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP,
+        CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP, SAVE, RESTORE, ERASE,
     ] {
         let yes = match id {
             SEND => !busy && ready,
@@ -286,7 +290,7 @@ unsafe fn tick(h: HWND) {
             });
             transcript::render(h, true);
             label(h, INPUT, "");
-            status(h, "已完成 · 对话仅保留在当前窗口");
+            status(h, "已完成 · 可在左侧加密保存最近 20 轮");
         }
         Ok(Update::Note(msg)) | Err(msg) => status(h, msg),
         _ => {}
@@ -308,6 +312,11 @@ unsafe fn command(h: HWND, id: i32) {
     }
     let demo = UI.with_borrow(|u| u.fixture);
     match id {
+        SAVE | RESTORE | ERASE => {
+            if let Err(msg) = shelf::action(h, id) {
+                status(h, msg)
+            }
+        }
         LOAD | BACKUP => {
             if !replace_ok(h) {
                 return;
@@ -516,7 +525,12 @@ unsafe fn command(h: HWND, id: i32) {
             if id != REFRESH {
                 release(h)
             }
-            UI.with_borrow_mut(|u| u.models.clear());
+            UI.with_borrow_mut(|u| {
+                u.models.clear();
+                if id != REFRESH {
+                    u.account.clear()
+                }
+            });
             label(h, MODELS, "选择模型");
             run(h, false, move |_, _| {
                 if demo {
@@ -676,7 +690,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             return 1;
         }
         WM_COMMAND
-            if (201..=224).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
+            if (201..=227).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
         {
             command(h, a as i32)
         }

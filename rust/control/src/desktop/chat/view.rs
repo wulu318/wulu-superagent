@@ -129,6 +129,9 @@ pub(super) unsafe fn build(h: HWND, instance: HINSTANCE) {
         (TASKS, "本机任务与记忆"),
         (LOAD, "打开历史备份"),
         (BACKUP, "创建旧版备份"),
+        (SAVE, "加密保存"),
+        (RESTORE, "恢复对话"),
+        (ERASE, "删除副本"),
         (CLOSE, "关闭备份"),
         (220, ""),
         (221, ""),
@@ -264,7 +267,10 @@ pub(super) unsafe fn layout(h: HWND) {
     place(TASKS, 16, 128, 190, 38, true);
     place(LOAD, 16, 168, 190, 38, true);
     let loaded = UI.with_borrow(|u| u.book.is_some());
-    place(BACKUP, 16, 315, 190, 38, !loaded);
+    place(BACKUP, 16, 208, 190, 38, !loaded);
+    place(SAVE, 16, 305, 190, 38, !loaded);
+    place(RESTORE, 16, 345, 190, 38, !loaded);
+    place(ERASE, 16, 385, 190, 38, !loaded);
     place(CLOSE, 166, 224, 40, 28, loaded);
     place(SEARCH, 50, 264, 144, 21, loaded);
     for n in 0..COUNT {
@@ -299,7 +305,19 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
         let r = event.rcItem;
         let side = matches!(
             id,
-            LOGIN | FORGET | CLEAR | TASKS | LOAD | BACKUP | PREV | NEXT | CLOSE | FIRST..=LAST
+            LOGIN
+                | FORGET
+                | CLEAR
+                | TASKS
+                | LOAD
+                | SAVE
+                | RESTORE
+                | ERASE
+                | BACKUP
+                | PREV
+                | NEXT
+                | CLOSE
+                | FIRST..=LAST
         );
         let is_row = (FIRST..=LAST).contains(&id);
         let chosen = is_row
@@ -345,6 +363,9 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
         let icon = match id {
             CLEAR => "\u{e710}",
             LOAD => "\u{e8e5}",
+            SAVE => "\u{e74e}",
+            RESTORE => "\u{e81c}",
+            ERASE => "\u{e74d}",
             BACKUP => "\u{e896}",
             TASKS => "\u{e7f4}",
             LOGIN => "\u{e77b}",
@@ -469,9 +490,9 @@ pub(super) unsafe fn paint(h: HWND) {
         text(dc, r(64, 21, 140, 35), "WULU", u.fonts[5], INK, DT_LEFT);
         text(
             dc,
-            r(26, 225, 135, 24),
+            r(26, if u.book.is_none() { 270 } else { 225 }, 152, 24),
             if u.book.is_none() {
-                "历史对话"
+                "本机对话  ·  加密"
             } else {
                 "历史对话  ·  只读"
             },
@@ -500,24 +521,7 @@ pub(super) unsafe fn paint(h: HWND) {
                 );
             }
         }
-        if u.book.is_none() {
-            text(
-                dc,
-                r(26, 257, 182, 23),
-                "打开旧版备份后，",
-                u.fonts[3],
-                MUTED,
-                DT_LEFT,
-            );
-            text(
-                dc,
-                r(26, 278, 182, 23),
-                "在这里继续之前的对话。",
-                u.fonts[3],
-                MUTED,
-                DT_LEFT,
-            );
-        } else if u.filtered.len() > COUNT {
+        if u.book.is_some() && u.filtered.len() > COUNT {
             text(
                 dc,
                 r(79, 439, 64, 30),

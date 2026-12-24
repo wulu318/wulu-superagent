@@ -90,6 +90,7 @@ jobs:
             cp target/release/wulu.exe ../../evidence/
             python window_check.py target/release/wulu.exe
             python chat_check.py target/release/wulu.exe
+            python shelf_check.py target/release/wulu.exe
           fi
           mkdir "$RUNNER_TEMP/control-tests"
           cp ../../src/main/computerUse/{computerUseMcpServer.ts,control.integration.mjs} "$RUNNER_TEMP/control-tests/"
