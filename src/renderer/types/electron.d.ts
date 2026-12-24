@@ -8,6 +8,7 @@ import type {
   BrowserDiagnosticResult,
   BrowserRuntimeProfile,
 } from '../../shared/browserWebAccess/constants';
+import type { ControlIntent, ControlView } from '../../shared/computerUse/control';
 import type {
   BrowserAnnotationRect,
   BrowserAnnotationScreenshotRef,
@@ -546,6 +547,12 @@ interface IElectronAPI {
     sources: (kind: import('../../shared/community/constants').CommunityKind) => Promise<{ success: boolean; sources: import('../../shared/community/constants').CommunitySource[] }>;
   };
   platform: string;
+  desktop: {
+    snapshot: () => Promise<{ view: ControlView | null } | null>;
+    start: () => Promise<boolean>;
+    control: (id: string, seq: number, intent: ControlIntent) => Promise<boolean>;
+    onView: (callback: (view: ControlView) => void) => () => void;
+  };
   arch: string;
   store: {
     get: (key: string) => Promise<any>;

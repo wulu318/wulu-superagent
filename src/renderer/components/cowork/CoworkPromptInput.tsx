@@ -127,6 +127,7 @@ import AttachmentCard from './AttachmentCard';
 import BrowserAnnotationAttachmentBadge from './BrowserAnnotationAttachmentBadge';
 import { getClipboardAttachmentFiles } from './clipboardAttachments';
 import { CoworkUiEvent } from './constants';
+import { useDesktopControl } from './DesktopControl';
 import FolderSelectorPopover from './FolderSelectorPopover';
 import { getCaretPixelPosition } from './getCaretPosition';
 import MediaMentionPicker from './MediaMentionPicker';
@@ -2754,6 +2755,10 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
     </div>
   ) : null;
 
+  const desktopControl = useDesktopControl(!remoteManaged, () => {
+    setShowAddMenu(false);
+    handleCloseSkillsPopover();
+  });
   const addMenuAction = !remoteManaged ? (
     <div className="relative">
       <button
@@ -2772,7 +2777,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
       {showAddMenu && (
         <div
           ref={addMenuRef}
-          className="absolute bottom-full left-0 z-50 mb-2 w-48 rounded-xl border border-border bg-surface py-1 shadow-popover"
+          className={`absolute bottom-full ${isLarge ? 'left-0' : 'right-0'} z-50 mb-2 w-48 rounded-xl border border-border bg-surface py-1 shadow-popover`}
           role="menu"
           onMouseEnter={cancelCloseSkillsPopover}
           onMouseLeave={scheduleCloseSkillsPopover}
@@ -2789,6 +2794,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
             <PaperClipIcon className="h-5 w-5 shrink-0 text-secondary" />
             <span className="min-w-0 truncate">{i18nService.t('coworkAddFile')}</span>
           </button>
+          {desktopControl.menuItem}
           <button
             ref={skillMenuItemRef}
             type="button"
@@ -2864,7 +2870,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
   const largeInputActions = !remoteManaged ? (
     <div className="flex items-center gap-0.5">
       {addMenuAction}
-      <KitsButton
+      {(Object.keys(installedKits).length > 0 || hasActiveKits) && <KitsButton
         onSelectKit={handleSelectKit}
         onManageKits={handleManageKits}
         onOpenChange={(open) => {
@@ -2872,7 +2878,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
             activeKitCount: activeKitIds.length,
           });
         }}
-      />
+      />}
     </div>
   ) : null;
 
@@ -3511,6 +3517,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
           </div>
         </Modal>
       )}
+      {desktopControl.panel}
       {!isLarge && compactAttachmentPreview}
       {!isLarge && selectedTextSnippetPreview}
       {!isLarge && browserAnnotationPreview}
@@ -3780,7 +3787,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
 
             {!remoteManaged && (
               <div className="flex items-center gap-1">
-                <button
+                {desktopControl.menuItem ? addMenuAction : <button
                   type="button"
                   onClick={handleAddFile}
                   className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-surface-raised hover:text-foreground transition-colors"
@@ -3789,7 +3796,7 @@ const CoworkPromptInput = React.forwardRef<CoworkPromptInputRef, CoworkPromptInp
                   disabled={disabled || isAddingFile || voiceInputLocksEditing}
                 >
                   <PaperClipIcon className="h-5 w-5" />
-                </button>
+                </button>}
                 {renderVoiceInputButton(
                   'flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full',
                   'h-5 w-5',

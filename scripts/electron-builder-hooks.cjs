@@ -588,6 +588,12 @@ function installSkillDependencies() {
 }
 
 async function beforePack(context) {
+  if (isWindowsTarget(context) && resolveTargetArch(context) === 'x64') {
+    const base = path.join(__dirname, '..', 'rust', 'control');
+    const built = spawnSync('cargo', ['build', '--release', '--locked', '--target', 'x86_64-pc-windows-msvc',
+      '--target-dir', path.join(base, 'target')], { cwd: base, stdio: 'inherit', windowsHide: true });
+    if (built.status !== 0) throw new Error('Failed to build Windows x64 desktop controller');
+  }
   ensureBundledOpenClawRuntime(context);
   // Install skill dependencies first (for all platforms)
   installSkillDependencies();
@@ -653,6 +659,8 @@ async function beforePack(context) {
 
 async function afterPack(context) {
   if (isWindowsTarget(context) && resolveTargetArch(context) === 'x64') {
+    cpSync(path.join(__dirname, '..', 'rust/control/target/x86_64-pc-windows-msvc/release/wulu-control.exe'),
+      path.join(context.appOutDir, 'resources', 'wulu-control.exe'));
     await require('./build-update-patch.cjs').writeCompatibility(
       path.join(context.appOutDir, 'resources'), context.packager.config.electronVersion
     );

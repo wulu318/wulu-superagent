@@ -6,6 +6,9 @@ on:
     paths:
       - 'rust/memory/**'
       - 'rust/control/**'
+      - 'src/shared/computerUse/**'
+      - 'src/renderer/components/cowork/DesktopControl.tsx'
+      - 'scripts/electron-builder-hooks.cjs'
       - 'src/main/computerUse/**'
       - 'src/main/ipcHandlers/kits/**'
       - 'src/renderer/components/cowork/CoworkPromptInput.tsx'
@@ -39,7 +42,7 @@ jobs:
           cp -R src vitest.config.ts tsconfig*.json "$RUNNER_TEMP/provider-tests/"
           cd "$RUNNER_TEMP/provider-tests"
           npm install --ignore-scripts --no-audit --no-fund vitest@2.1.9 @reduxjs/toolkit@2 react@19 react-dom@19 react-redux@9 i18next@27 @modelcontextprotocol/sdk@1.27.1 extract-zip@2 zod@4
-          ./node_modules/.bin/vitest run src/main/computerUse/computerUseMcpServer.test.ts
+          ./node_modules/.bin/vitest run src/main/computerUse/computerUseMcpServer.test.ts src/main/computerUse/desktopIpc.test.ts
           node --test src/main/computerUse/control.integration.mjs
           ./node_modules/.bin/vitest run src/shared/providers/constants.test.ts src/renderer/services/endpoints.test.ts src/renderer/services/auth.test.ts src/renderer/store/slices/modelSlice.test.ts src/main/libs/memory/memoryEventStore.test.ts src/shared/cowork/planMode.test.ts src/shared/cowork/goal.test.ts
 
@@ -81,6 +84,7 @@ jobs:
           cp ../../src/main/computerUse/{computerUseMcpServer.ts,control.integration.mjs} "$RUNNER_TEMP/control-tests/"
           npm install --prefix "$RUNNER_TEMP/control-tests" --ignore-scripts --no-audit --no-fund @modelcontextprotocol/sdk@1.27.1 zod@4
           export CONTROL_TEST_BIN="$(node -p 'require("node:path").resolve(process.argv[1])' "$control")"
+          if [[ "$RUNNER_OS" = Windows ]]; then python check.py "$control"; else python3 check.py "$control"; fi
           node --test "$RUNNER_TEMP/control-tests/control.integration.mjs"
           cd ../memory
           cargo fmt --check

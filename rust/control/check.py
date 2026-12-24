@@ -16,6 +16,17 @@ assert run(start, absent, dict(event='seen',seq=2,present=True))[-1]['attempted'
 assert run(dict(event='start',app='x'*1025),fail=True)==[]
 assert run(dict(event='start',app='x.exe',extra='secret'),fail=True)==[]
 assert run(start,dict(event='stop'),dict(event='resume'),fail=True)[-1]['phase']=='stopped'
+def desktop(events, fail=False, mode='--dry-run'):
+    data=''.join(json.dumps(dict(seq=n,command=c))+'\n' for n,c in events)
+    p=subprocess.run([exe,mode],input=data.encode(),capture_output=True,timeout=5)
+    assert p.returncode==(2 if fail else 0)
+    return [json.loads(line)['phase'] for line in p.stdout.splitlines()]
+assert desktop([(1,'check'),(2,'approve'),(4,'check')])==['observe','confirm','verify','done']
+assert desktop([(1,'check'),(2,'takeover'),(3,'resume'),(4,'check'),(2,'approve')],True)[-1]=='confirm'
+assert desktop([(1,'pause'),(2,'resume'),(3,'stop')])==['observe','paused','observe','stopped']
+assert desktop([(1,'launch')],True)==['observe']
+if sys.platform=='win32':
+    assert desktop([(1,'check')],mode='--desktop') in (['observe','confirm'],['observe','done'])
 samples=[]
 for i in range(32):
     t=time.perf_counter()

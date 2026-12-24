@@ -213,7 +213,8 @@ export function registerKitHandlers(deps: KitHandlerDeps): void {
     syncOpenClawConfig,
   });
   const getAdditionalBuiltInKits = (): Record<string, unknown>[] => (
-    isComputerUseKitSupportedPlatform() ? [buildComputerUseMarketplaceKit()] : []
+    isComputerUseKitSupportedPlatform() && getInstalledKitsMap(getStore())[ComputerUseKitId.BuiltIn]
+      ? [buildComputerUseMarketplaceKit()] : []
   );
 
   // Fetch kit store catalog from overmind

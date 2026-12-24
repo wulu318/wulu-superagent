@@ -14,6 +14,7 @@ import { AuthIpcChannel } from '../shared/auth/constants';
 import { BrowserIpc, type BrowserRuntimeProfile } from '../shared/browserWebAccess/constants';
 import { ClipboardIpc } from '../shared/clipboard/constants';
 import { CommunityIpc, type CommunityKind, type CommunityRequest } from '../shared/community/constants';
+import type { ControlIntent, ControlView } from '../shared/computerUse/control';
 import type { CoworkBrowserAnnotationMessageBatch } from '../shared/cowork/browserAnnotations';
 import {
   CoworkIpcChannel,
@@ -69,6 +70,16 @@ import { OpenClawSessionPolicyIpc } from './openclawSessionPolicy/constants';
 contextBridge.exposeInMainWorld('electron', {
   platform: process.platform,
   arch: process.arch,
+  desktop: {
+    snapshot: () => ipcRenderer.invoke('desktop:snapshot'),
+    start: () => ipcRenderer.invoke('desktop:start'),
+    control: (id: string, seq: number, intent: ControlIntent) => ipcRenderer.invoke('desktop:control', id, seq, intent),
+    onView: (callback: (view: ControlView) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, view: ControlView) => callback(view);
+      ipcRenderer.on('desktop:view', handler);
+      return () => ipcRenderer.removeListener('desktop:view', handler);
+    },
+  },
   store: {
     get: (key: string) => ipcRenderer.invoke('store:get', key),
     set: (key: string, value: any) => ipcRenderer.invoke('store:set', key, value),

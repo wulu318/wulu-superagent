@@ -1,4 +1,5 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+mod desktop;
 // A single trusted host owns this pipe. Never expose its commands to model output.
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
@@ -138,7 +139,14 @@ fn run() -> io::Result<()> {
     Err(io::ErrorKind::InvalidData.into())
 }
 fn main() {
-    if run().is_err() {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let result = match args.as_slice() {
+        [] => run(),
+        [mode] if mode == "--desktop" => desktop::native(),
+        [mode] if mode == "--dry-run" => desktop::simulate(),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    };
+    if result.is_err() {
         eprintln!("control rejected");
         std::process::exit(2)
     }

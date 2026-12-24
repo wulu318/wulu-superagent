@@ -71,7 +71,7 @@ export class McpBridgeServer {
 
   constructor(secret: string) {
     this.secret = secret;
-    log('INFO', `McpBridgeServer created, secret prefix="${secret.slice(0, 8)}…"`);
+    log('INFO', 'McpBridgeServer created');
   }
 
   get port(): number | null {
