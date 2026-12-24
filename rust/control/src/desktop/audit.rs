@@ -23,7 +23,7 @@ pub(super) unsafe fn pick(h: HWND, archive: bool, source: bool) -> Option<PathBu
     let title = wide(if source {
         "选择已退出的旧版 WULU.sqlite · 创建新备份"
     } else if archive {
-        "选择可信的 WULU.sqlite 独立备份 · 只读查看主智能体"
+        "选择可信的 WULU.sqlite 独立备份 · 只读查看各智能体历史"
     } else {
         "只读检查 · 选择本地记忆事件副本（最大 32 MiB）"
     });

@@ -1,7 +1,8 @@
 //! Native controls for IME, keyboard navigation and assistive technology.
 //! Model input is only ever rendered in a read-only EDIT. No markup or command links.
 use super::{cloud, gui::wide};
-use crate::archive::{Archive, Transcript};
+use crate::archive::{Archive, Catalog, Entry, Transcript, PAGE_SIZE as COUNT};
+mod browse;
 use std::sync::{Arc, Mutex};
 mod shelf;
 mod transcript;
@@ -42,7 +43,12 @@ const CLOSE: i32 = 217;
 const QUOTE: i32 = 218;
 const FIRST: i32 = 220;
 const LAST: i32 = 223;
-const COUNT: usize = 4;
+const AGENT: i32 = 228;
+const PIN: i32 = 229;
+const FIND: i32 = 230;
+const BODY: i32 = 231;
+const OLDER: i32 = 232;
+const NEWER: i32 = 233;
 const SEARCH: i32 = 219;
 const BACKUP: i32 = 224;
 const BG: u32 = 0xffffff;
@@ -50,7 +56,8 @@ const SIDE: u32 = 0xfbf6f5;
 type Book = Arc<Mutex<Archive>>;
 enum Update {
     Book(Archive),
-    Page(usize, Transcript),
+    Catalog(Catalog),
+    Page(Entry, Vec<usize>, Transcript),
     Local(String),
     Progress(String),
     List(String, Vec<String>),
@@ -70,10 +77,11 @@ struct Ui {
     models: Vec<String>,
     history: Vec<(String, String)>,
     book: Option<Book>,
-    titles: Vec<String>,
-    filtered: Vec<usize>,
-    page: usize,
-    active: Option<usize>,
+    agents: Vec<String>,
+    catalog: Catalog,
+    active: Option<Entry>,
+    offsets: Vec<usize>,
+    older: bool,
     original: Vec<(bool, String)>,
     shown: Vec<u16>,
     selected: usize,
@@ -132,7 +140,8 @@ unsafe fn enable(h: HWND) {
     });
     for id in [
         LOGIN, REFRESH, FORGET, MODELS, CLEAR, SEND, INPUT, PAUSE, TAKE, LOCAL, LOAD, PREV, NEXT,
-        CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP, SAVE, RESTORE, ERASE,
+        CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP, SAVE, RESTORE, ERASE, AGENT, PIN, FIND,
+        BODY, OLDER, NEWER,
     ] {
         let yes = match id {
             SEND => !busy && ready,
@@ -181,6 +190,8 @@ unsafe fn clear(h: HWND) {
     UI.with_borrow_mut(|u| {
         u.history.clear();
         u.active = None;
+        u.offsets.clear();
+        u.older = false;
         u.original.clear();
         u.shown.clear()
     });
@@ -191,9 +202,8 @@ unsafe fn release(h: HWND) {
     clear(h);
     UI.with_borrow_mut(|u| {
         u.book = None;
-        u.titles.clear();
-        u.filtered.clear();
-        u.page = 0
+        u.catalog = Catalog::default();
+        u.agents.clear();
     });
     label(h, SEARCH, "");
 }
@@ -229,35 +239,56 @@ unsafe fn tick(h: HWND) {
     match result {
         Ok(Update::Book(book)) => {
             release(h);
+            let limited = book.more_agents;
             UI.with_borrow_mut(|u| {
-                u.titles = book.titles.clone();
-                u.filtered = (0..u.titles.len()).collect();
-                u.book = Some(Arc::new(Mutex::new(book)))
+                u.catalog = book.initial.clone();
+                u.agents = book.agents.clone();
+                u.book = Some(Arc::new(Mutex::new(book)));
             });
             status(
                 h,
-                if UI.with_borrow(|u| u.titles.is_empty()) {
-                    "备份中没有主智能体对话"
+                if limited {
+                    "只读备份 · 仅列出前 128 个智能体"
                 } else {
-                    "只读备份已打开 · 从左侧选择对话"
+                    "只读备份已打开 · 可切换智能体或搜索"
                 },
             );
         }
-        Ok(Update::Page(i, page)) => {
-            clear(h);
+        Ok(Update::Catalog(list)) => {
+            let switched = UI.with_borrow(|u| u.catalog.filter.agent != list.filter.agent);
+            if switched {
+                clear(h);
+                label(h, SEARCH, "");
+            }
+            let count = list.total;
+            let mode = if list.filter.body && !list.filter.query.is_empty() {
+                "仅显示命中正文"
+            } else {
+                "只读历史"
+            };
+            UI.with_borrow_mut(|u| u.catalog = list);
+            status(h, &format!("{mode} · {count} 个对话"));
+        }
+        Ok(Update::Page(item, offsets, page)) => {
+            if offsets.is_empty() && UI.with_borrow(|u| u.active.as_ref() != Some(&item)) {
+                clear(h)
+            }
+            let number = offsets.len() + 1;
             UI.with_borrow_mut(|u| {
                 u.original = page.lines;
-                u.active = Some(i)
+                u.active = Some(item);
+                u.offsets = offsets;
+                u.older = page.more;
             });
             transcript::render(h, false);
-            status(
-                h,
-                if page.shortened {
-                    "仅显示部分历史 · 原文留在本机"
-                } else {
-                    "只读历史 · 选中文字后可引用到草稿"
-                },
-            );
+            let detail = if page.shortened {
+                "有超长消息未展示"
+            } else if UI.with_borrow(|u| u.active.as_ref().is_some_and(Entry::matches_only)) {
+                "仅显示命中正文"
+            } else {
+                "可选中文字引用到草稿"
+            };
+            status(h, &format!("只读历史 · 第 {number} 页 · {detail}"));
         }
         Ok(Update::Local(answer)) => {
             status(h, "本机计算完成 · 结果未加入对话");
@@ -391,37 +422,8 @@ unsafe fn command(h: HWND, id: i32) {
                 status(h, "正在创建副本并核对数据，请勿关闭窗口…")
             }
         }
-        FIRST..=LAST => {
-            let Some((book, index)) = UI.with_borrow(|u| {
-                Some((
-                    u.book.clone()?,
-                    *u.filtered.get(u.page * COUNT + (id - FIRST) as usize)?,
-                ))
-            }) else {
-                return;
-            };
-            if !replace_ok(h) {
-                return;
-            }
-            run(h, false, move |_, _| {
-                let text = book
-                    .lock()
-                    .map_err(|_| "备份已关闭")?
-                    .read(index)
-                    .map_err(|_| "该对话无法读取")?;
-                Ok(Update::Page(index, text))
-            });
-        }
-        PREV | NEXT => {
-            UI.with_borrow_mut(|u| {
-                if id == PREV {
-                    u.page = u.page.saturating_sub(1)
-                } else if (u.page + 1) * COUNT < u.filtered.len() {
-                    u.page += 1
-                }
-            });
-            enable(h);
-        }
+        FIRST..=LAST | OLDER | NEWER => browse::messages(h, id),
+        AGENT | PIN | BODY | FIND | PREV | NEXT => browse::catalog(h, id),
         CLOSE => {
             if replace_ok(h) {
                 release(h);
@@ -650,24 +652,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             PostQuitMessage(0)
         }
         WM_TIMER if a == 8 => tick(h),
-        WM_COMMAND
-            if a == SEARCH as usize | ((EN_CHANGE as usize) << 16)
-                && GetDlgItem(h, SEARCH) == b as HWND =>
-        {
-            let mut buf = [0u16; 97];
-            let n = GetWindowTextW(b as HWND, buf.as_mut_ptr(), 97);
-            let query = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
-            UI.with_borrow_mut(|u| {
-                u.filtered = u
-                    .titles
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, s)| s.to_lowercase().contains(query.trim()).then_some(i))
-                    .collect();
-                u.page = 0;
-            });
-            view::layout(h);
-        }
         WM_SIZE => {
             if !GetDlgItem(h, INPUT).is_null() {
                 view::layout(h)
@@ -690,7 +674,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             return 1;
         }
         WM_COMMAND
-            if (201..=227).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
+            if (201..=233).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
         {
             command(h, a as i32)
         }
@@ -773,6 +757,14 @@ pub(super) fn open(fixture: bool) {
         SetFocus(GetDlgItem(h, INPUT));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN
+                && msg.wParam == VK_RETURN as usize
+                && msg.hwnd == GetDlgItem(h, SEARCH)
+                && msg.lParam & (1 << 30) == 0
+            {
+                command(h, FIND);
+                continue;
+            }
             if msg.message == WM_KEYDOWN
                 && msg.wParam == VK_ESCAPE as usize
                 && UI.with_borrow(|u| u.job.as_ref().is_some_and(|j| j.sending))

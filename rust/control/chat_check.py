@@ -44,10 +44,50 @@ def run():
         write('')
         query=c.create_unicode_buffer('春季')
         message(child(h,219),12,0,c.addressof(query))
+        click(230)
+        wait('1 个对话')
         assert '春季' in read(220) and not read(221)
         click(220)
         wait('只读历史')
         assert '封面' in read(205) and '工作坊' not in read(205)
+        def search(value, button=230):
+            buf=c.create_unicode_buffer(value)
+            message(child(h,219),12,0,c.addressof(buf))
+            click(button)
+        search('隐藏工具内容',231)
+        wait('0 个对话')
+        assert not read(220)
+        search('访谈记录 102')
+        wait('1 个对话')
+        click(220)
+        wait('第 1 页')
+        assert '记录 102' in read(205) and '记录 101' not in read(205)
+        search('',231)
+        wait('5 个对话')
+        click(229)
+        wait('1 个对话')
+        assert '工作室' in read(220)
+        click(229)
+        wait('5 个对话')
+        click(216)
+        wait('5 个对话')
+        assert '读书会' in read(220)
+        click(215)
+        wait('5 个对话')
+        click(223)
+        wait('第 1 页')
+        assert '记录 102' in read(205)
+        write('保留未发送的草稿')
+        click(232)
+        wait('第 2 页')
+        assert read(206)=='保留未发送的草稿'
+        assert '记录 2' in read(205) and '记录 3' not in read(205)
+        if len(sys.argv)>2:
+            capture(h,sys.argv[2]+'.earlier.png')
+        click(233)
+        wait('第 1 页')
+        assert '记录 102' in read(205)
+        write('')
         click(217)
         assert not read(205) and not read(219) and not read(220)
         write('12 + 7 × 6 - 5')
@@ -61,12 +101,16 @@ def run():
         else:
             raise AssertionError('missing local report')
         out=c.create_unicode_buffer(256)
-        item=None
-        while True:
-            item=find(dlg,item,'Static',None)
-            if not item: break
-            message(item,13,len(out),c.addressof(out))
+        # The dialog can be discoverable before its label has been created.
+        for _ in range(200):
+            item=None
+            while True:
+                item=find(dlg,item,'Static',None)
+                if not item: break
+                message(item,13,len(out),c.addressof(out))
+                if '49' in out.value: break
             if '49' in out.value: break
+            time.sleep(.01)
         assert '49' in out.value
         assert post(dlg,16,0,0)
         for _ in range(200):

@@ -6,11 +6,41 @@ use std::path::Path;
 pub struct Archive {
     db: Connection,
     pub titles: Vec<String>,
-    ids: Vec<String>,
+    pub initial: Catalog,
+    recent: Vec<Entry>,
+    pub agents: Vec<String>,
+    pub more_agents: bool,
+}
+pub const PAGE_SIZE: usize = 4;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub agent: usize,
+    pub pinned: bool,
+    pub query: String,
+    pub body: bool,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Catalog {
+    pub filter: Filter,
+    pub page: usize,
+    pub total: usize,
+    pub rows: Vec<Entry>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    id: String,
+    pub title: String,
+    needle: String,
+}
+impl Entry {
+    pub fn matches_only(&self) -> bool {
+        !self.needle.is_empty()
+    }
 }
 pub struct Transcript {
     pub lines: Vec<(bool, String)>,
     pub shortened: bool,
+    pub more: bool,
 }
 
 fn clean(s: &str) -> String {
@@ -28,62 +58,126 @@ impl Archive {
         Self::index(db)
     }
     fn index(db: Connection) -> Result<Self> {
-        let mut ids = Vec::new();
-        let mut titles = Vec::new();
         for t in ["cowork_sessions", "cowork_messages"] {
             let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=? AND wr=0)",[t],|r|r.get(0))?;
             if !valid {
                 return Err(Error::InvalidQuery);
             }
         }
-        // Match coworkStore's default agent, pin ordering and recent sessions.
+        let mut agents = vec!["main".to_string()];
         let mut stmt = db.prepare(
-            "SELECT id,substr(title,1,96),pinned FROM cowork_sessions
- WHERE COALESCE(NULLIF(TRIM(agent_id),''),'main')='main'
- AND typeof(id)='text' AND length(CAST(id AS BLOB)) BETWEEN 1 AND 256
- AND typeof(title)='text' AND length(CAST(title AS BLOB))<=8192
- AND (SELECT count(*) FROM cowork_sessions x WHERE x.id=cowork_sessions.id)=1
- ORDER BY pinned DESC,CASE WHEN pinned=1 THEN COALESCE(pin_order,updated_at,created_at) END ASC,
- CASE WHEN pinned=0 THEN updated_at END DESC,updated_at DESC,id LIMIT 500",
+            "SELECT DISTINCT TRIM(agent_id) COLLATE BINARY AS agent FROM cowork_sessions
+          WHERE typeof(agent_id)='text' AND length(CAST(agent_id AS BLOB)) BETWEEN 1 AND 256
+          AND TRIM(agent_id) COLLATE BINARY NOT IN ('','main') ORDER BY agent LIMIT 128",
         )?;
-        for row in stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, bool>(2)?,
-            ))
-        })? {
-            let (id, title, pinned) = row?;
-            let title = clean(&title).replace(['\n', '\t'], " ");
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let id = row?;
+            if !id.chars().any(char::is_control) && clean(&id) == id {
+                agents.push(id)
+            }
+        }
+        drop(stmt);
+        let more_agents = agents.len() > 128;
+        agents.truncate(128);
+        let mut archive = Self {
+            db,
+            titles: vec![],
+            initial: Catalog::default(),
+            recent: vec![],
+            agents,
+            more_agents,
+        };
+        archive.initial = archive.query(Filter::default(), 0, 500)?;
+        archive.recent = archive.initial.rows.clone();
+        archive.initial.rows.truncate(PAGE_SIZE);
+        archive.titles = archive.recent.iter().map(|e| e.title.clone()).collect();
+        Ok(archive)
+    }
+    /// Always filter before LIMIT. The pinned order matches coworkStore.ts.
+    pub fn search(&self, filter: Filter, page: usize) -> Result<Catalog> {
+        self.query(filter, page, PAGE_SIZE)
+    }
+    fn query(&self, mut filter: Filter, page: usize, limit: usize) -> Result<Catalog> {
+        let agent = self.agents.get(filter.agent).ok_or(Error::InvalidQuery)?;
+        filter.query = filter.query.trim().to_owned();
+        if filter.query.len() > 384 || filter.query.contains('\0') {
+            return Err(Error::InvalidQuery);
+        }
+        let offset = i64::try_from(page)
+            .ok()
+            .and_then(|p| p.checked_mul(PAGE_SIZE as i64))
+            .ok_or(Error::InvalidQuery)?;
+        let mut stmt=self.db.prepare(
+        "SELECT id,substr(title,1,96),pinned,count(*) OVER () FROM cowork_sessions
+         WHERE COALESCE(NULLIF(TRIM(agent_id),''),'main') COLLATE BINARY=?1
+         AND typeof(id)='text' AND length(CAST(id AS BLOB)) BETWEEN 1 AND 256
+         AND typeof(title)='text' AND length(CAST(title AS BLOB))<=8192
+         AND (?2=0 OR pinned=1)
+         AND id COLLATE BINARY NOT IN (SELECT id FROM cowork_sessions WHERE id IS NOT NULL GROUP BY id COLLATE BINARY HAVING count(*)>1)
+         AND (?3='' OR (?4=0 AND instr(lower(title),lower(?3))>0)
+           OR (?4=1 AND id COLLATE BINARY IN (SELECT session_id FROM cowork_messages
+             WHERE type COLLATE BINARY IN ('user','assistant') AND typeof(content)='text'
+             AND length(CAST(content AS BLOB))<=65536 AND instr(lower(content),lower(?3))>0)))
+         ORDER BY pinned DESC,CASE WHEN pinned=1 THEN COALESCE(pin_order,updated_at,created_at) END ASC,
+         CASE WHEN pinned=0 THEN updated_at END DESC,updated_at DESC,id COLLATE BINARY LIMIT ?5 OFFSET ?6")?;
+        let mut result = Catalog {
+            filter,
+            page,
+            ..Default::default()
+        };
+        let f = &result.filter;
+        let needle = if f.body {
+            f.query.clone()
+        } else {
+            String::new()
+        };
+        let mut rows = stmt.query((agent, f.pinned, &f.query, f.body, limit as i64, offset))?;
+        while let Some(r) = rows.next()? {
+            let title = clean(&r.get::<_, String>(1)?).replace(['\n', '\t'], " ");
             let title = if title.trim().is_empty() {
                 "未命名对话"
             } else {
                 title.trim()
             };
-            ids.push(id);
-            titles.push(if pinned {
-                format!("•  {title}")
-            } else {
-                title.into()
+            result.total = r.get::<_, i64>(3)? as usize;
+            result.rows.push(Entry {
+                id: r.get(0)?,
+                title: if r.get::<_, bool>(2)? {
+                    format!("•  {title}")
+                } else {
+                    title.into()
+                },
+                needle: needle.clone(),
             });
         }
-        drop(stmt);
-        Ok(Self { db, titles, ids })
+        drop(rows);
+        if page > 0 && result.rows.is_empty() {
+            return Err(Error::InvalidQuery);
+        }
+        Ok(result)
     }
     pub fn read(&self, index: usize) -> Result<Transcript> {
-        let id = self.ids.get(index).ok_or(Error::InvalidQuery)?;
-        let mut stmt=self.db.prepare("SELECT type, CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END
- FROM cowork_messages WHERE session_id=? COLLATE BINARY AND type IN ('user','assistant') AND typeof(content)='text'
- ORDER BY COALESCE(sequence,created_at) DESC,created_at DESC,ROWID DESC LIMIT 101")?;
+        let item = self.recent.get(index).ok_or(Error::InvalidQuery)?;
+        self.messages(item, 0)
+    }
+    /// Offset counts only rows represented on preceding pages, even when
+    /// the byte budget cut a page short before the 100-message limit.
+    pub fn messages(&self, item: &Entry, offset: usize) -> Result<Transcript> {
+        let offset = i64::try_from(offset).map_err(|_| Error::InvalidQuery)?;
+        let mut stmt=self.db.prepare("SELECT type,CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END
+         FROM cowork_messages WHERE session_id=?1 COLLATE BINARY AND type COLLATE BINARY IN ('user','assistant') AND typeof(content)='text'
+         AND (?2='' OR (length(CAST(content AS BLOB))<=65536 AND instr(lower(content),lower(?2))>0))
+         ORDER BY COALESCE(sequence,created_at) DESC,created_at DESC,ROWID DESC LIMIT 101 OFFSET ?3")?;
+        let mut more = false;
         let mut lines = vec![];
         let mut size = 0;
         let mut shortened = false;
-        for row in stmt.query_map([id], |r| {
+        for row in stmt.query_map((&item.id, &item.needle, offset), |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
         })? {
             let (role, text) = row?;
             if lines.len() == 100 {
-                shortened = true;
+                more = true;
                 break;
             }
             let text = if let Some(s) = text {
@@ -94,13 +188,17 @@ impl Archive {
             };
             size += text.len();
             if size > 256 * 1024 {
-                shortened = true;
+                more = true;
                 break;
             }
             lines.push((role == "user", text));
         }
         lines.reverse();
-        Ok(Transcript { lines, shortened })
+        Ok(Transcript {
+            lines,
+            shortened,
+            more,
+        })
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
     pub(crate) fn example() -> Result<Self> {
@@ -110,7 +208,10 @@ impl Archive {
  INSERT INTO cowork_sessions VALUES('a','工作室开放日','main',1,1,1,2),('b','春季刊 · 封面构思','main',0,NULL,1,3),('c','本周项目回顾','main',0,NULL,1,2);
  INSERT INTO cowork_messages VALUES('a','user','帮我安排周六的工作室开放日，给大家留一点自由交流的时间。',1,1),
  ('a','assistant','可以从一杯咖啡开始。上午看作品，下午一起动手。\n\n10:00    签到与自由参观\n10:30    创作者分享与问答\n13:30    小组工作坊\n15:00    自由交流与合影',2,2),
- ('b','user','这次封面想以海为主题。',1,1),('c','user','整理这一周完成的工作。',1,1);")?;
+ ('b','user','这次封面想以海为主题。',1,1),('c','user','整理这一周完成的工作。',1,1);
+ INSERT INTO cowork_sessions VALUES('d','长对话 · 产品访谈','main',0,NULL,1,1),('e','每周读书会','main',0,NULL,1,0),('f','选题整理','editor',0,NULL,1,1);
+ INSERT INTO cowork_messages VALUES('f','user','编辑专用笔记',1,1),('d','tool','隐藏工具内容',0,0);
+ WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<102) INSERT INTO cowork_messages SELECT 'd','user','访谈记录 '||i,i,i FROM n;")?;
         Self::index(db)
     }
 }
@@ -158,3 +259,7 @@ mod tests {
         assert!(Archive::index(db).is_err())
     }
 }
+
+#[cfg(test)]
+#[path = "archive/tests.rs"]
+mod browsing;

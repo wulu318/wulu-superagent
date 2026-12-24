@@ -44,7 +44,9 @@ jobs:
           mkdir "$RUNNER_TEMP/provider-tests"
           cp -R src vitest.config.ts tsconfig*.json "$RUNNER_TEMP/provider-tests/"
           cd "$RUNNER_TEMP/provider-tests"
-          npm install --ignore-scripts --no-audit --no-fund vitest@2.1.9 @reduxjs/toolkit@2 react@19 react-dom@19 react-redux@9 i18next@27 @modelcontextprotocol/sdk@1.27.1 extract-zip@2 zod@4
+          npm install --ignore-scripts --no-audit --no-fund vitest@2.1.9 @reduxjs/toolkit@2 react@19 react-dom@19 react-redux@9 i18next@27 @modelcontextprotocol/sdk@1.27.1 extract-zip@2 zod@4 uuid@11.1.1 better-sqlite3@12.11.1
+          npm rebuild better-sqlite3
+          ./node_modules/.bin/vitest run src/main/coworkStore.test.ts
           ./node_modules/.bin/vitest run src/main/computerUse/computerUseMcpServer.test.ts src/main/computerUse/desktopIpc.test.ts src/renderer/components/cowork/launchHistory.test.ts
           node --test src/main/computerUse/control.integration.mjs
           ./node_modules/.bin/vitest run src/shared/providers/constants.test.ts src/renderer/services/endpoints.test.ts src/renderer/services/auth.test.ts src/renderer/store/slices/modelSlice.test.ts src/main/libs/memory/memoryEventStore.test.ts src/shared/cowork/planMode.test.ts src/shared/cowork/goal.test.ts

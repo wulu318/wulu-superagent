@@ -137,7 +137,13 @@ pub(super) unsafe fn build(h: HWND, instance: HINSTANCE) {
         (221, ""),
         (222, ""),
         (223, ""),
+        (AGENT, "主智能体"),
+        (PIN, "置顶"),
         (SEARCH, ""),
+        (BODY, "标题"),
+        (FIND, "搜索"),
+        (OLDER, "更早"),
+        (NEWER, "较新"),
         (PREV, "上一页"),
         (NEXT, "下一页"),
         (LOGIN, "登录伍陆"),
@@ -204,6 +210,7 @@ pub(super) unsafe fn build(h: HWND, instance: HINSTANCE) {
         SendMessageW(ctrl, WM_SETFONT, font as usize, 0);
         if id == SEARCH {
             SendMessageW(ctrl, 0xc5, 96, 0);
+            SendMessageW(ctrl, 0x1501, 1, wide("关键词").as_ptr() as isize);
         }
         if id == HISTORY {
             SendMessageW(ctrl, WM_USER + 67, 0, BG as isize);
@@ -231,17 +238,16 @@ pub(super) unsafe fn layout(h: HWND) {
             u.scale,
             u.width,
             u.height,
-            u.active,
+            u.active.is_some(),
             u.active.is_none() && u.history.is_empty(),
             u.job.as_ref().is_some_and(|j| j.sending),
-            u.filtered
+            u.catalog
+                .rows
                 .iter()
-                .skip(u.page * COUNT)
-                .take(COUNT)
-                .map(|i| u.titles[*i].clone())
+                .map(|e| e.title.clone())
                 .collect::<Vec<_>>(),
-            u.page,
-            u.filtered.len(),
+            u.catalog.page,
+            u.catalog.total,
         )
     });
     let px = |n: i32| n * d / 96;
@@ -265,27 +271,62 @@ pub(super) unsafe fn layout(h: HWND) {
     };
     place(CLEAR, 16, 76, 190, 41, true);
     place(TASKS, 16, 128, 190, 38, true);
-    place(LOAD, 16, 168, 190, 38, true);
+
     let loaded = UI.with_borrow(|u| u.book.is_some());
+    place(LOAD, 16, 168, 190, 38, !loaded);
     place(BACKUP, 16, 208, 190, 38, !loaded);
-    place(SAVE, 16, 305, 190, 38, !loaded);
+    let (agent, body, pinned, older, newer, has_chat) = UI.with_borrow(|u| {
+        let f = &u.catalog.filter;
+        let name = if f.agent == 0 {
+            "主智能体".to_string()
+        } else {
+            u.agents.get(f.agent).cloned().unwrap_or_default()
+        };
+        (
+            name,
+            f.body,
+            f.pinned,
+            u.older,
+            !u.offsets.is_empty(),
+            !u.history.is_empty(),
+        )
+    });
+    place(
+        SAVE,
+        16,
+        if loaded { 423 } else { 305 },
+        190,
+        38,
+        !loaded || has_chat,
+    );
     place(RESTORE, 16, 345, 190, 38, !loaded);
     place(ERASE, 16, 385, 190, 38, !loaded);
-    place(CLOSE, 166, 224, 40, 28, loaded);
-    place(SEARCH, 50, 264, 144, 21, loaded);
+    if loaded {
+        label(h, AGENT, &format!("{agent} ▾"));
+        label(h, BODY, if body { "正文" } else { "标题" });
+        label(h, PIN, if pinned { "仅置顶" } else { "全部" });
+    }
+    place(AGENT, 16, 168, 99, 34, loaded);
+    place(PIN, 116, 168, 59, 34, loaded);
+    place(CLOSE, 175, 168, 32, 34, loaded);
+    place(SEARCH, 26, 216, 84, 21, loaded);
+    place(BODY, 114, 209, 45, 34, loaded);
+    place(FIND, 160, 209, 46, 34, loaded);
+    place(OLDER, x + c - 265, 75, 58, 32, older);
+    place(NEWER, x + c - 205, 75, 58, 32, newer);
     for n in 0..COUNT {
         let id = FIRST + n as i32;
         label(h, id, rows.get(n).map_or("", String::as_str));
-        place(id, 16, 294 + 36 * n as i32, 190, 34, n < rows.len());
+        place(id, 16, 246 + 36 * n as i32, 190, 34, n < rows.len());
     }
-    place(PREV, 16, 440, 72, 29, page > 0);
-    place(NEXT, 134, 440, 72, 29, (page + 1) * COUNT < total);
+    place(PREV, 16, 392, 72, 29, page > 0);
+    place(NEXT, 134, 392, 72, 29, (page + 1) * COUNT < total);
     place(LOGIN, 12, b - 59, 111, 40, true);
     place(FORGET, 123, b - 59, 90, 40, true);
     place(MODELS, RAIL + 24, 17, 204, 35, true);
     place(REFRESH, w - 127, 17, 103, 35, true);
     place(HISTORY, x, 119, c, b - 308, !empty);
-    place(QUOTE, x + c - 145, 75, 145, 32, active.is_some());
+    place(QUOTE, x + c - 145, 75, 145, 32, active);
     place(INPUT, x + 20, b - 151, c - 40, 54, true);
     place(LOCAL, x + 14, b - 88, 110, 34, true);
     place(PAUSE, x + 132, b - 88, 73, 34, sending);
@@ -310,6 +351,10 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
                 | CLEAR
                 | TASKS
                 | LOAD
+                | AGENT
+                | PIN
+                | BODY
+                | FIND
                 | SAVE
                 | RESTORE
                 | ERASE
@@ -322,7 +367,7 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
         let is_row = (FIRST..=LAST).contains(&id);
         let chosen = is_row
             && u.active.is_some()
-            && u.active.as_ref() == u.filtered.get(u.page * COUNT + (id - FIRST) as usize);
+            && u.active.as_ref() == u.catalog.rows.get((id - FIRST) as usize);
         let primary = id == CLEAR || id == SEND;
         let disabled = event.itemState & ODS_DISABLED != 0;
         let focused = event.itemState & ODS_FOCUS != 0;
@@ -341,7 +386,12 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
             } else {
                 PURPLE
             }
-        } else if chosen || focused || id == BACKUP {
+        } else if chosen
+            || focused
+            || matches!(id, BACKUP | FIND)
+            || (id == PIN && u.catalog.filter.pinned)
+            || (id == BODY && u.catalog.filter.body)
+        {
             TINT
         } else if matches!(id, MODELS | LOCAL | PAUSE | TAKE | QUOTE) {
             SIDE
@@ -353,7 +403,12 @@ pub(super) unsafe fn button(h: HWND, event: &DRAWITEMSTRUCT) {
             BG
         } else if disabled {
             0xb3a8a5
-        } else if chosen || id == QUOTE || id == BACKUP {
+        } else if chosen
+            || id == QUOTE
+            || matches!(id, BACKUP | FIND)
+            || (id == PIN && u.catalog.filter.pinned)
+            || (id == BODY && u.catalog.filter.body)
+        {
             PURPLE
         } else if matches!(id, FORGET | CLOSE | PREV | NEXT | REFRESH) {
             MUTED
@@ -488,32 +543,22 @@ pub(super) unsafe fn paint(h: HWND) {
         round(dc, r(22, 23, 32, 32), p(20), PURPLE);
         text(dc, r(22, 22, 32, 32), "W", u.fonts[5], BG, DT_CENTER);
         text(dc, r(64, 21, 140, 35), "WULU", u.fonts[5], INK, DT_LEFT);
-        text(
-            dc,
-            r(26, if u.book.is_none() { 270 } else { 225 }, 152, 24),
-            if u.book.is_none() {
-                "本机对话  ·  加密"
-            } else {
-                "历史对话  ·  只读"
-            },
-            u.fonts[3],
-            MUTED,
-            DT_LEFT,
-        );
-        if u.book.is_some() {
-            round(dc, r(16, 257, 190, 34), p(16), BG);
+        if u.book.is_none() {
             text(
                 dc,
-                r(22, 257, 25, 34),
-                "\u{e721}",
-                u.fonts[6],
+                r(26, 270, 152, 24),
+                "本机对话  ·  加密",
+                u.fonts[3],
                 MUTED,
-                DT_CENTER,
+                DT_LEFT,
             );
-            if u.filtered.is_empty() {
+        }
+        if u.book.is_some() {
+            round(dc, r(16, 209, 96, 34), p(16), BG);
+            if u.catalog.rows.is_empty() {
                 text(
                     dc,
-                    r(26, 300, 176, 26),
+                    r(26, 252, 176, 26),
                     "没有匹配的对话",
                     u.fonts[3],
                     MUTED,
@@ -521,11 +566,15 @@ pub(super) unsafe fn paint(h: HWND) {
                 );
             }
         }
-        if u.book.is_some() && u.filtered.len() > COUNT {
+        if u.book.is_some() && u.catalog.total > COUNT {
             text(
                 dc,
-                r(79, 439, 64, 30),
-                &format!("{} / {}", u.page + 1, u.filtered.len().div_ceil(COUNT)),
+                r(79, 391, 64, 30),
+                &format!(
+                    "{} / {}",
+                    u.catalog.page + 1,
+                    u.catalog.total.div_ceil(COUNT)
+                ),
                 u.fonts[3],
                 MUTED,
                 DT_CENTER,
@@ -562,13 +611,23 @@ pub(super) unsafe fn paint(h: HWND) {
         } else {
             let title = u
                 .active
-                .and_then(|i| u.titles.get(i))
+                .as_ref()
+                .map(|item| &item.title)
                 .or_else(|| u.history.first().map(|t| &t.0))
                 .map(String::as_str)
                 .unwrap_or("对话");
             text(
                 dc,
-                r(x, 74, c - 150, 36),
+                r(
+                    x,
+                    74,
+                    c - if u.older || !u.offsets.is_empty() {
+                        270
+                    } else {
+                        150
+                    },
+                    36,
+                ),
                 title.trim_start_matches("•  "),
                 u.fonts[7],
                 INK,

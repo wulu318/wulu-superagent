@@ -1,5 +1,6 @@
 //! Offline migration rehearsal. Never start, deserialize or display legacy tools.
 #![forbid(unsafe_code)]
+mod inventory;
 use rusqlite::{
     backup::{Backup, StepResult},
     Connection, OpenFlags,
@@ -60,7 +61,10 @@ fn report(db: &Connection) -> Result<Value> {
         db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
         })?;
-    Ok(json!({"counts":counts,"skillsStatePresent":skills,"foreignKeyViolations":violations}))
+    let inventory = inventory::inspect(db, &counts)?;
+    Ok(
+        json!({"inventory":inventory,"counts":counts,"skillsStatePresent":skills,"foreignKeyViolations":violations}),
+    )
 }
 pub fn snapshot(src: &Path, dest: Option<&Path>) -> Result<Value> {
     if !src.is_file() {
