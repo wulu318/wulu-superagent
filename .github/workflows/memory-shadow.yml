@@ -8,6 +8,9 @@ on:
       - 'rust/control/**'
       - 'src/shared/computerUse/**'
       - 'src/renderer/components/cowork/DesktopControl.tsx'
+      - 'src/renderer/components/cowork/launch*'
+      - 'src/renderer/components/cowork/LaunchSurface.tsx'
+      - 'src/renderer/components/cowork/CoworkView.tsx'
       - 'scripts/electron-builder-hooks.cjs'
       - 'src/main/computerUse/**'
       - 'src/main/ipcHandlers/kits/**'
@@ -42,7 +45,7 @@ jobs:
           cp -R src vitest.config.ts tsconfig*.json "$RUNNER_TEMP/provider-tests/"
           cd "$RUNNER_TEMP/provider-tests"
           npm install --ignore-scripts --no-audit --no-fund vitest@2.1.9 @reduxjs/toolkit@2 react@19 react-dom@19 react-redux@9 i18next@27 @modelcontextprotocol/sdk@1.27.1 extract-zip@2 zod@4
-          ./node_modules/.bin/vitest run src/main/computerUse/computerUseMcpServer.test.ts src/main/computerUse/desktopIpc.test.ts
+          ./node_modules/.bin/vitest run src/main/computerUse/computerUseMcpServer.test.ts src/main/computerUse/desktopIpc.test.ts src/renderer/components/cowork/launchHistory.test.ts
           node --test src/main/computerUse/control.integration.mjs
           ./node_modules/.bin/vitest run src/shared/providers/constants.test.ts src/renderer/services/endpoints.test.ts src/renderer/services/auth.test.ts src/renderer/store/slices/modelSlice.test.ts src/main/libs/memory/memoryEventStore.test.ts src/shared/cowork/planMode.test.ts src/shared/cowork/goal.test.ts
 

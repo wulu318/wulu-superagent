@@ -7,6 +7,7 @@ import { buildGoalSettingMessageMetadata } from '../../../common/goalCommandDisp
 import { buildSessionTitleFromInput } from '../../../common/sessionTitle';
 import { buildCoworkImageAttachmentPreviews } from '../../../shared/cowork/imageAttachments';
 import type { CoworkSelectedTextSnippet } from '../../../shared/cowork/selectedText';
+import { useSkin } from '../../providers/SkinProvider';
 import { agentService } from '../../services/agent';
 import { coworkService } from '../../services/cowork';
 import { buildCoworkCapabilitySelection } from '../../services/coworkCapabilitySelection';
@@ -15,6 +16,7 @@ import { quickActionService } from '../../services/quickAction';
 import { RootState } from '../../store';
 import {
   selectCoworkConfig,
+  selectCoworkSessions,
   selectCurrentSession,
   selectIsStreaming,
   selectSessionNavigationTargetId,
@@ -47,6 +49,8 @@ import { useAgentSelectedModel } from './agentModelSelection';
 import { CoworkUiEvent } from './constants';
 import CoworkPromptInput, { type CoworkPromptInputRef } from './CoworkPromptInput';
 import CoworkSessionDetail from './CoworkSessionDetail';
+import { launchHistory } from './launchHistory';
+import LaunchSurface from './LaunchSurface';
 import { reportPromptTemplateAction } from './promptAnalytics';
 import { buildCoworkContinuationSystemPrompt, buildCoworkSystemPrompt } from './skillSystemPrompt';
 
@@ -130,6 +134,10 @@ const CoworkView: React.FC<CoworkViewProps> = ({
   const agents = useSelector((state: RootState) => state.agent.agents);
   const currentAgent = agents.find((agent) => agent.id === currentAgentId);
   const shouldPresentConversation = Boolean(currentSession || sessionNavigationTargetId);
+  const { activeSkin } = useSkin();
+  const sessions = useSelector(selectCoworkSessions);
+  const recent = React.useMemo(() => shouldPresentConversation ? [] : launchHistory(sessions, currentAgentId),
+    [sessions, currentAgentId, shouldPresentConversation]);
   const currentAgentWorkingDirectory = currentAgent?.workingDirectory?.trim() || config.workingDirectory || '';
   const currentAgentSelectedModel = useAgentSelectedModel(currentAgentId, currentAgent?.model ?? '');
   const homeDraftCollaborationMode = useSelector((state: RootState) => (
@@ -839,61 +847,13 @@ const CoworkView: React.FC<CoworkViewProps> = ({
 
           {/* Main content */}
           <div className="relative z-10 flex-1 overflow-y-auto min-h-0">
-            <div className="relative flex min-h-full w-full min-w-[320px] flex-col items-center px-4 py-8">
-              {/* Flexible spacers (2:3) keep the welcome block at the optical
-                  center on tall windows; min-h preserves breathing room before
-                  the page starts scrolling on short windows. */}
-              <div aria-hidden="true" className="w-full min-h-[56px] flex-[2_0_0px]" />
-              {/* Welcome Section - staggered entrance animation */}
-              <div data-skin-home-copy="true" className="w-full max-w-3xl text-center">
-                <HomeSkinEmblem
-                  className="mx-auto h-12 w-12 animate-fade-in-up"
-                />
-                <h2
-                  className="mt-4 text-2xl font-semibold leading-[var(--Wulu-leading-2xl)] tracking-normal text-foreground animate-fade-in-up"
-                  style={{ animationDelay: '70ms', animationFillMode: 'both' }}
-                >
-                  {i18nService.t(resolveHomeGreetingKey())}
-                </h2>
-                <p
-                  className="mt-2 text-[length:var(--Wulu-text-promptLarge)] font-normal leading-[var(--Wulu-leading-promptLarge)] text-secondary animate-fade-in-up"
-                  style={{ animationDelay: '120ms', animationFillMode: 'both' }}
-                >
-                  {i18nService.t('coworkHomeTagline')}
-                </p>
-              </div>
-
-              {/* Prompt Input Area - Large version with folder selector */}
-              <div
-                className="relative z-30 mt-9 w-full max-w-3xl animate-fade-in-up"
-                style={{ animationDelay: '180ms', animationFillMode: 'both' }}
-              >
-                <CoworkPromptInput
-                  ref={promptInputRef}
-                  onSubmit={handleStartSession}
-                  onStop={handleStopSession}
-                  isStreaming={isStreaming}
-                  disabled={!isEngineReady}
-                  placeholder={i18nService.t('coworkPlaceholder')}
-                  size="large"
-                  workingDirectory={currentAgentWorkingDirectory}
-                  onWorkingDirectoryChange={async (dir: string) => {
-                    await agentService.updateAgent(currentAgentId, { workingDirectory: dir });
-                  }}
-                  showFolderSelector={true}
-                  showModelSelector={true}
-                  showAgentSelector={true}
-                  onManageSkills={() => onShowSkills?.()}
-                  onManageKits={() => onShowKits?.()}
-                  onGoalCommand={handleStartGoalSession}
-                />
-              </div>
-
-              {/* Quick Actions */}
-              <div
-                className="relative z-0 mt-8 flex w-full max-w-3xl flex-col items-center animate-fade-in-up"
-                style={{ animationDelay: '260ms', animationFillMode: 'both' }}
-              >
+            <LaunchSurface
+              greeting={i18nService.t(resolveHomeGreetingKey())}
+              skin={Boolean(activeSkin)}
+              emblem={<HomeSkinEmblem className="h-12 w-12" />}
+              recent={recent}
+              open={id => coworkService.loadSession(id)}
+              shortcuts={<>
                 <QuickActionBar
                   actions={quickActions}
                   selectedActionId={selectedActionId}
@@ -909,10 +869,28 @@ const CoworkView: React.FC<CoworkViewProps> = ({
                   </div>
                 )}
                 <CreditsResetCampaignFloat />
-              </div>
-
-              <div aria-hidden="true" className="w-full min-h-[24px] flex-[3_0_0px]" />
-            </div>
+              </>}
+            >
+              <CoworkPromptInput
+                ref={promptInputRef}
+                onSubmit={handleStartSession}
+                onStop={handleStopSession}
+                isStreaming={isStreaming}
+                disabled={!isEngineReady}
+                placeholder={i18nService.t('coworkPlaceholder')}
+                size="large"
+                workingDirectory={currentAgentWorkingDirectory}
+                onWorkingDirectoryChange={async (dir: string) => {
+                  await agentService.updateAgent(currentAgentId, { workingDirectory: dir });
+                }}
+                showFolderSelector={true}
+                showModelSelector={true}
+                showAgentSelector={true}
+                onManageSkills={() => onShowSkills?.()}
+                onManageKits={() => onShowKits?.()}
+                onGoalCommand={handleStartGoalSession}
+              />
+            </LaunchSurface>
           </div>
         </>
       )}
