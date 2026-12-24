@@ -28,6 +28,28 @@ def run():
         elapsed=(time.perf_counter()-start)*1000
         time.sleep(.15)
         idle=memory(p).working
+        if len(sys.argv)>2:
+            capture(h,sys.argv[2]+'.start.png')
+        click(214)
+        wait('只读备份')
+        assert '工作室' in read(220)
+        click(220)
+        wait('只读历史')
+        assert '小组工作坊' in read(205)
+        if len(sys.argv)>2:
+            capture(h,sys.argv[2]+'.history.png')
+        message(child(h,205),0xb1,2,8)
+        click(218)
+        assert '帮我安排' in read(206)
+        write('')
+        query=c.create_unicode_buffer('春季')
+        message(child(h,219),12,0,c.addressof(query))
+        assert '春季' in read(220) and not read(221)
+        click(220)
+        wait('只读历史')
+        assert '封面' in read(205) and '工作坊' not in read(205)
+        click(217)
+        assert not read(205) and not read(219) and not read(220)
         write('12 + 7 × 6 - 5')
         click(213)
         for _ in range(300):

@@ -16,9 +16,22 @@ extern "system" {
 }
 
 pub(super) unsafe fn choose(h: HWND) -> Option<PathBuf> {
+    pick(h, false, false)
+}
+pub(super) unsafe fn pick(h: HWND, archive: bool, source: bool) -> Option<PathBuf> {
     let mut buf = vec![0u16; 32768];
-    let title = wide("只读检查 · 选择本地记忆事件副本（最大 32 MiB）");
-    let filter = wide("记忆事件 (*.jsonl)\0*.jsonl\0");
+    let title = wide(if source {
+        "选择已退出的旧版 WULU.sqlite · 创建新备份"
+    } else if archive {
+        "选择可信的 WULU.sqlite 独立备份 · 只读查看主智能体"
+    } else {
+        "只读检查 · 选择本地记忆事件副本（最大 32 MiB）"
+    });
+    let filter = wide(if archive {
+        "对话备份 (*.sqlite)\0*.sqlite\0"
+    } else {
+        "记忆事件 (*.jsonl)\0*.jsonl\0"
+    });
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: h,
@@ -40,7 +53,7 @@ pub(super) unsafe fn choose(h: HWND) -> Option<PathBuf> {
     let len = buf.iter().position(|c| *c == 0)?;
     Some(std::ffi::OsString::from_wide(&buf[..len]).into())
 }
-fn inspect(path: &Path) -> Option<String> {
+pub(super) fn local_file(path: &Path, extension: &str) -> Option<std::fs::File> {
     use std::path::{Component, Prefix};
     let mut parts = path.components();
     let Component::Prefix(p) = parts.next()? else {
@@ -50,7 +63,7 @@ fn inspect(path: &Path) -> Option<String> {
         return None;
     };
     if !path.is_absolute()
-        || path.extension()? != "jsonl"
+        || path.extension()? != extension
         || path.as_os_str().as_encoded_bytes()[2..].contains(&b':')
     {
         return None;
@@ -73,7 +86,14 @@ fn inspect(path: &Path) -> Option<String> {
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > 32 * 1024 * 1024 {
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+        return None;
+    }
+    Some(file)
+}
+fn inspect(path: &Path) -> Option<String> {
+    let file = local_file(path, "jsonl")?;
+    if file.metadata().ok()?.len() > 32 * 1024 * 1024 {
         return None;
     }
     let report = wulu_memory::read(BufReader::new(file)).ok()?;

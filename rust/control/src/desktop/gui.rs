@@ -12,7 +12,7 @@ use windows_sys::Win32::{
 };
 
 const CLASS: &str = "WuluTaskWindow";
-const BG: u32 = 0x21130f;
+const BG: u32 = 0xffffff;
 const ACTION: i32 = 101;
 const PAUSE: i32 = 102;
 const MANUAL: i32 = 103;
@@ -24,6 +24,7 @@ struct Window {
     scale: i32,
     brush: HBRUSH,
     fonts: Vec<HFONT>,
+    art: Vec<u32>,
     scan: Option<std::thread::JoinHandle<String>>,
     fixture: bool,
 }
@@ -71,6 +72,7 @@ pub fn run_window() {
                 scale,
                 brush,
                 fonts: vec![],
+                art: super::chat::view::ribbon(),
                 scan: None,
                 fixture,
             }))
@@ -130,7 +132,13 @@ pub fn run_window() {
                 0,
                 wide(if button { "BUTTON" } else { "STATIC" }).as_ptr(),
                 wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | if button { WS_TABSTOP } else { 0 },
+                WS_CHILD
+                    | WS_VISIBLE
+                    | if button {
+                        WS_TABSTOP | BS_OWNERDRAW as u32
+                    } else {
+                        0
+                    },
                 px(x),
                 px(y),
                 px(w),
@@ -346,15 +354,25 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
         {
             act(h, a as i32)
         }
+        WM_DRAWITEM if b != 0 => {
+            let d = STATE.with_borrow(|s| s.as_ref().unwrap().scale);
+            super::chat::view::task_button(
+                &*(b as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT),
+                d,
+                a == ACTION as usize,
+                a == STOP as usize,
+            );
+            return 1;
+        }
         WM_CTLCOLORSTATIC => {
             let dc = a as HDC;
             SetBkColor(dc, BG);
             SetTextColor(
                 dc,
                 match GetDlgCtrlID(b as HWND) {
-                    1 | 4 => 0xeadc7b,
-                    2 => 0xfff8f6,
-                    _ => 0xe4c7b6,
+                    1 | 4 => 0xe45566,
+                    2 => 0x332420,
+                    _ => 0x74675a,
                 },
             );
             return STATE.with_borrow(|s| s.as_ref().unwrap().brush as isize);
@@ -366,39 +384,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 let w = s.as_ref().unwrap();
                 let px = |v: i32| v * w.scale / 96;
                 FillRect(dc, &ps.rcPaint, w.brush);
-                // Fine orbital arcs and stars, rendered locally without timers or bitmaps.
-                for j in 0..24 {
-                    let pen = CreatePen(PS_SOLID, 1, 0x643d35 + j as u32 * 0x060603);
-                    let old = SelectObject(dc, pen);
-                    let points: Vec<POINT> = (0..=80)
-                        .map(|i| {
-                            let t = i as f64 / 80.;
-                            let y = 96. - t * 26.
-                                + (t * 6.3 + j as f64 * 0.082).sin() * 31.
-                                + (j as f64 - 12.) * 1.1;
-                            POINT {
-                                x: px(344 + i * 4),
-                                y: (y * w.scale as f64 / 96.).round() as i32,
-                            }
-                        })
-                        .collect();
-                    Polyline(dc, points.as_ptr(), points.len() as i32);
-                    SelectObject(dc, old);
-                    DeleteObject(pen);
-                }
-                for i in 1..100 {
-                    SetPixelV(
-                        dc,
-                        px(342 + i * 47 % 282),
-                        px(17 + i * i * 27 % 117),
-                        0xa98b6a,
-                    );
-                }
+                super::chat::view::draw_ribbon(dc, px(343), px(24), px(288), px(110), &w.art);
                 for i in 0..3 {
                     let brush = CreateSolidBrush(if i < i32::from(w.task.progress) {
-                        0xeadc7b
+                        0xe45566
                     } else {
-                        0x50362c
+                        0xf6edeb
                     });
                     FillRect(
                         dc,

@@ -1,6 +1,8 @@
 #![deny(unsafe_code)]
 pub mod agent;
+pub mod archive;
 mod desktop;
+pub mod snapshot;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use desktop::gui::run_window;
 // A single trusted host owns this pipe. Never expose its commands to model output.

@@ -1,6 +1,10 @@
 //! Native controls for IME, keyboard navigation and assistive technology.
 //! Model input is only ever rendered in a read-only EDIT. No markup or command links.
 use super::{cloud, gui::wide};
+use crate::archive::{Archive, Transcript};
+use std::sync::{Arc, Mutex};
+mod transcript;
+pub(super) mod view;
 use crate::agent::{self, Gate, Provider, Result};
 use serde_json::{json, Value};
 use std::{
@@ -27,9 +31,22 @@ const CLEAR: i32 = 210;
 const TASKS: i32 = 211;
 const STATUS: i32 = 212;
 const LOCAL: i32 = 213;
-const BG: u32 = 0x21130f;
-const PANEL: u32 = 0x39261e;
+const LOAD: i32 = 214;
+const PREV: i32 = 215;
+const NEXT: i32 = 216;
+const CLOSE: i32 = 217;
+const QUOTE: i32 = 218;
+const FIRST: i32 = 220;
+const LAST: i32 = 223;
+const COUNT: usize = 4;
+const SEARCH: i32 = 219;
+const BACKUP: i32 = 224;
+const BG: u32 = 0xffffff;
+const SIDE: u32 = 0xfbf6f5;
+type Book = Arc<Mutex<Archive>>;
 enum Update {
+    Book(Archive),
+    Page(usize, Transcript),
     Local(String),
     Progress(String),
     List(String, Vec<String>),
@@ -48,10 +65,22 @@ struct Ui {
     account: String,
     models: Vec<String>,
     history: Vec<(String, String)>,
+    book: Option<Book>,
+    titles: Vec<String>,
+    filtered: Vec<usize>,
+    page: usize,
+    active: Option<usize>,
+    original: Vec<(bool, String)>,
+    shown: Vec<u16>,
+    selected: usize,
+    scale: i32,
+    width: i32,
+    height: i32,
+    art: Vec<u32>,
     job: Option<Job>,
+    copying: bool,
     fonts: Vec<HFONT>,
     bg: HBRUSH,
-    panel: HBRUSH,
 }
 thread_local! {static UI:RefCell<Ui>=RefCell::new(Ui::default());}
 struct Demo(u8);
@@ -98,7 +127,8 @@ unsafe fn enable(h: HWND) {
         )
     });
     for id in [
-        LOGIN, REFRESH, FORGET, MODELS, CLEAR, SEND, INPUT, PAUSE, TAKE, LOCAL,
+        LOGIN, REFRESH, FORGET, MODELS, CLEAR, SEND, INPUT, PAUSE, TAKE, LOCAL, LOAD, PREV, NEXT,
+        CLOSE, QUOTE, SEARCH, 220, 221, 222, 223, BACKUP,
     ] {
         let yes = match id {
             SEND => !busy && ready,
@@ -108,6 +138,7 @@ unsafe fn enable(h: HWND) {
         EnableWindow(GetDlgItem(h, id), yes as i32);
     }
     label(h, PAUSE, if paused { "继续" } else { "暂停" });
+    view::layout(h);
 }
 unsafe fn run(
     h: HWND,
@@ -143,9 +174,31 @@ unsafe fn run(
     status(h, "正在处理…");
 }
 unsafe fn clear(h: HWND) {
-    UI.with_borrow_mut(|u| u.history.clear());
+    UI.with_borrow_mut(|u| {
+        u.history.clear();
+        u.active = None;
+        u.original.clear();
+        u.shown.clear()
+    });
     label(h, HISTORY, "");
     label(h, INPUT, "");
+}
+unsafe fn release(h: HWND) {
+    clear(h);
+    UI.with_borrow_mut(|u| {
+        u.book = None;
+        u.titles.clear();
+        u.filtered.clear();
+        u.page = 0
+    });
+    label(h, SEARCH, "");
+}
+unsafe fn replace_ok(h: HWND) -> bool {
+    (UI.with_borrow(|u| u.history.is_empty()) && GetWindowTextLengthW(GetDlgItem(h, INPUT)) == 0)
+        || confirm(
+            h,
+            "切换将清除当前窗口的新消息和草稿，原始备份保持不变。继续？",
+        )
 }
 unsafe fn tick(h: HWND) {
     let next = UI.with_borrow(|u| {
@@ -165,8 +218,43 @@ unsafe fn tick(h: HWND) {
         return;
     }
     KillTimer(h, 8);
-    UI.with_borrow_mut(|u| u.job = None);
+    UI.with_borrow_mut(|u| {
+        u.job = None;
+        u.copying = false
+    });
     match result {
+        Ok(Update::Book(book)) => {
+            release(h);
+            UI.with_borrow_mut(|u| {
+                u.titles = book.titles.clone();
+                u.filtered = (0..u.titles.len()).collect();
+                u.book = Some(Arc::new(Mutex::new(book)))
+            });
+            status(
+                h,
+                if UI.with_borrow(|u| u.titles.is_empty()) {
+                    "备份中没有主智能体对话"
+                } else {
+                    "只读备份已打开 · 从左侧选择对话"
+                },
+            );
+        }
+        Ok(Update::Page(i, page)) => {
+            clear(h);
+            UI.with_borrow_mut(|u| {
+                u.original = page.lines;
+                u.active = Some(i)
+            });
+            transcript::render(h, false);
+            status(
+                h,
+                if page.shortened {
+                    "仅显示部分历史 · 原文留在本机"
+                } else {
+                    "只读历史 · 选中文字后可引用到草稿"
+                },
+            );
+        }
         Ok(Update::Local(answer)) => {
             status(h, "本机计算完成 · 结果未加入对话");
             label(h, INPUT, "");
@@ -179,35 +267,24 @@ unsafe fn tick(h: HWND) {
         }
         Ok(Update::List(id, models)) => {
             if UI.with_borrow(|u| !u.account.is_empty() && u.account != id) {
-                clear(h)
+                release(h)
             }
-            let combo = GetDlgItem(h, MODELS);
-            for m in &models {
-                SendMessageW(combo, CB_ADDSTRING, 0, wide(m).as_ptr() as isize);
-            }
-            SendMessageW(combo, CB_SETCURSEL, 0, 0);
+            label(h, MODELS, &models[0]);
             UI.with_borrow_mut(|u| {
                 u.models = models;
+                u.selected = 0;
                 u.account = id
             });
             status(h, "在线授权已核对 · 选择模型后发送");
         }
         Ok(Update::Reply(q, a)) => {
-            let all = UI.with_borrow_mut(|u| {
+            UI.with_borrow_mut(|u| {
                 u.history.push((q, a));
                 if u.history.len() > 20 {
                     u.history.remove(0);
                 }
-                u.history
-                    .iter()
-                    .map(|(q, a)| format!("你\r\n{q}\r\n\r\n伍陆\r\n{a}"))
-                    .collect::<Vec<_>>()
-                    .join("\r\n\r\n")
             });
-            label(h, HISTORY, &all.replace("\r\n", "\n").replace('\n', "\r\n"));
-            let view = GetDlgItem(h, HISTORY);
-            SendMessageW(view, 0xb1, all.encode_utf16().count() + all.len(), -1);
-            SendMessageW(view, 0xb7, 0, 0);
+            transcript::render(h, true);
             label(h, INPUT, "");
             status(h, "已完成 · 对话仅保留在当前窗口");
         }
@@ -231,6 +308,185 @@ unsafe fn command(h: HWND, id: i32) {
     }
     let demo = UI.with_borrow(|u| u.fixture);
     match id {
+        LOAD | BACKUP => {
+            if !replace_ok(h) {
+                return;
+            }
+            let path = if demo {
+                None
+            } else {
+                let Some(p) = super::audit::pick(h, true, id == BACKUP) else {
+                    return;
+                };
+                Some(p)
+            };
+            let mut dest = None;
+            if id == BACKUP {
+                let Some(src) = path.as_ref() else { return };
+                let Some(parent) = src.parent() else { return };
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let dir = parent.join(format!("WULU-backup-{stamp}"));
+                if src.to_str().is_none_or(|s| {
+                    s.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                    })
+                }) {
+                    status(h, "路径无法安全显示，请另选文件");
+                    return;
+                }
+                let note=format!("请先退出旧版伍陆。将复制完整数据库，包含旧登录信息和密钥。目标目录继承原目录权限，请确认目录私有且未开启云同步。\n\n来源\n{}\n\n新副本\n{}\n\n备份完成后只读打开。确认创建？",src.display(),dir.join("WULU.sqlite").display());
+                if !confirm(h, &note) {
+                    return;
+                }
+                dest = Some(dir);
+            }
+            run(h, false, move |_, _| {
+                let invalid = "请选用本地独立的 WULU.sqlite 备份";
+                let db = if let Some(path) = path {
+                    let _guard = super::audit::local_file(&path, "sqlite").ok_or(invalid)?;
+                    let path = if let Some(dir) = dest {
+                        let report = crate::snapshot::snapshot(&path, Some(&dir))
+                            .map_err(|_| "备份未验证 · 请检查磁盘与文件权限，不要使用残留文件")?;
+                        if report["foreignKeyViolations"] != 0 {
+                            return Err("备份有外键异常，已停止打开");
+                        }
+                        dir.join("WULU.sqlite")
+                    } else {
+                        path
+                    };
+                    for suffix in ["-wal", "-shm", "-journal"] {
+                        let mut name = path.as_os_str().to_owned();
+                        name.push(suffix);
+                        if std::path::Path::new(&name).try_exists().unwrap_or(true) {
+                            return Err(invalid);
+                        }
+                    }
+                    Archive::open(&path)
+                } else {
+                    Archive::example()
+                };
+                Ok(Update::Book(db.map_err(|_| {
+                    if id == BACKUP {
+                        "副本已创建，但对话表结构不兼容"
+                    } else {
+                        invalid
+                    }
+                })?))
+            });
+            if id == BACKUP {
+                UI.with_borrow_mut(|u| u.copying = u.job.is_some());
+                status(h, "正在创建副本并核对数据，请勿关闭窗口…")
+            }
+        }
+        FIRST..=LAST => {
+            let Some((book, index)) = UI.with_borrow(|u| {
+                Some((
+                    u.book.clone()?,
+                    *u.filtered.get(u.page * COUNT + (id - FIRST) as usize)?,
+                ))
+            }) else {
+                return;
+            };
+            if !replace_ok(h) {
+                return;
+            }
+            run(h, false, move |_, _| {
+                let text = book
+                    .lock()
+                    .map_err(|_| "备份已关闭")?
+                    .read(index)
+                    .map_err(|_| "该对话无法读取")?;
+                Ok(Update::Page(index, text))
+            });
+        }
+        PREV | NEXT => {
+            UI.with_borrow_mut(|u| {
+                if id == PREV {
+                    u.page = u.page.saturating_sub(1)
+                } else if (u.page + 1) * COUNT < u.filtered.len() {
+                    u.page += 1
+                }
+            });
+            enable(h);
+        }
+        CLOSE => {
+            if replace_ok(h) {
+                release(h);
+                enable(h);
+                status(h, "备份已关闭")
+            }
+        }
+        QUOTE => {
+            let view = GetDlgItem(h, HISTORY);
+            let mut start = 0u32;
+            let mut end = 0u32;
+            SendMessageW(
+                view,
+                0xb0,
+                (&mut start as *mut u32) as usize,
+                (&mut end as *mut u32) as isize,
+            );
+            let input = GetDlgItem(h, INPUT);
+            if end <= start
+                || end - start > 2000
+                || GetWindowTextLengthW(input) as u32 + end - start + 12 > 4096
+            {
+                status(h, "请在历史中选取 1 至 2000 个字符，并为草稿留出空间");
+                return;
+            }
+            let Some(s) = UI.with_borrow(|u| {
+                u.shown
+                    .get(start as usize..end as usize)
+                    .map(String::from_utf16_lossy)
+            }) else {
+                return;
+            };
+            let value = format!("「{}」\r\n", s.replace('\r', "\r\n"));
+            let len = GetWindowTextLengthW(input) as usize;
+            if len + value.encode_utf16().count() > 4096 {
+                status(h, "草稿空间不足");
+                return;
+            }
+            SendMessageW(input, 0xb1, len, len as isize);
+            SendMessageW(input, 0xc2, 1, wide(&value).as_ptr() as isize);
+            SetFocus(input);
+            status(h, "已引用到草稿 · 发送前请检查隐私内容");
+        }
+        MODELS => {
+            let choices = UI.with_borrow(|u| u.models.clone());
+            if choices.is_empty() {
+                command(h, REFRESH);
+                return;
+            }
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            for (i, name) in choices.iter().enumerate() {
+                AppendMenuW(menu, MF_STRING, i + 1, wide(name).as_ptr());
+            }
+            let mut r = RECT::default();
+            GetWindowRect(GetDlgItem(h, MODELS), &mut r);
+            let pick = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY,
+                r.left,
+                r.bottom,
+                0,
+                h,
+                null(),
+            );
+            DestroyMenu(menu);
+            if pick > 0 && (pick as usize) <= choices.len() {
+                let i = pick as usize - 1;
+                UI.with_borrow_mut(|u| u.selected = i);
+                label(h, MODELS, &choices[i]);
+            }
+        }
         LOGIN | REFRESH | FORGET => {
             if demo {
                 if id != REFRESH {
@@ -258,10 +514,10 @@ unsafe fn command(h: HWND, id: i32) {
                 None
             };
             if id != REFRESH {
-                clear(h)
+                release(h)
             }
             UI.with_borrow_mut(|u| u.models.clear());
-            SendMessageW(GetDlgItem(h, MODELS), CB_RESETCONTENT, 0, 0);
+            label(h, MODELS, "选择模型");
             run(h, false, move |_, _| {
                 if demo {
                     return list(Demo(0));
@@ -289,7 +545,7 @@ unsafe fn command(h: HWND, id: i32) {
             });
         }
         SEND => {
-            let index = SendMessageW(GetDlgItem(h, MODELS), CB_GETCURSEL, 0, 0) as usize;
+            let index = UI.with_borrow(|u| u.selected);
             let Some((model, history, owner)) = UI.with_borrow(|u| {
                 u.models
                     .get(index)
@@ -352,6 +608,7 @@ unsafe fn command(h: HWND, id: i32) {
         }
         CLEAR => {
             clear(h);
+            enable(h);
             status(h, "已清空当前对话")
         }
         TASKS
@@ -367,6 +624,9 @@ unsafe fn command(h: HWND, id: i32) {
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     match m {
+        WM_CLOSE if UI.with_borrow(|u| u.copying) => {
+            status(h, "备份正在写入或校验，完成后即可退出")
+        }
         WM_DESTROY => {
             UI.with_borrow_mut(|u| {
                 if let Some(j) = u.job.take() {
@@ -377,25 +637,61 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
         }
         WM_TIMER if a == 8 => tick(h),
         WM_COMMAND
-            if ((201..=211).contains(&a) || a == LOCAL as usize)
-                && b != 0
-                && GetDlgItem(h, a as i32) == b as HWND =>
+            if a == SEARCH as usize | ((EN_CHANGE as usize) << 16)
+                && GetDlgItem(h, SEARCH) == b as HWND =>
+        {
+            let mut buf = [0u16; 97];
+            let n = GetWindowTextW(b as HWND, buf.as_mut_ptr(), 97);
+            let query = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
+            UI.with_borrow_mut(|u| {
+                u.filtered = u
+                    .titles
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| s.to_lowercase().contains(query.trim()).then_some(i))
+                    .collect();
+                u.page = 0;
+            });
+            view::layout(h);
+        }
+        WM_SIZE => {
+            if !GetDlgItem(h, INPUT).is_null() {
+                view::layout(h)
+            }
+        }
+        WM_GETMINMAXINFO => {
+            let d = GetDpiForSystem() as i32;
+            let size = &mut *(b as *mut MINMAXINFO);
+            size.ptMinTrackSize = POINT {
+                x: 804 * d / 96,
+                y: 585 * d / 96,
+            };
+        }
+        WM_PAINT => view::paint(h),
+        WM_DRAWITEM if b != 0 => {
+            view::button(
+                h,
+                &*(b as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT),
+            );
+            return 1;
+        }
+        WM_COMMAND
+            if (201..=224).contains(&a) && b != 0 && GetDlgItem(h, a as i32) == b as HWND =>
         {
             command(h, a as i32)
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
-            let id = GetDlgCtrlID(b as HWND);
-            let edit = id == INPUT || id == HISTORY;
-            SetBkColor(a as HDC, if edit { PANEL } else { BG });
+            let dc = a as HDC;
+            SetBkColor(dc, BG);
             SetTextColor(
-                a as HDC,
-                if id == STATUS || id == 1 {
-                    0xe8de79
+                dc,
+                if GetDlgCtrlID(b as HWND) == STATUS {
+                    0x8b776c
                 } else {
-                    0xfff5ec
+                    0x382a25
                 },
             );
-            return UI.with_borrow(|u| if edit { u.panel } else { u.bg }) as isize;
+            return UI.with_borrow(|u| u.bg) as isize;
         }
         _ => return DefWindowProcW(h, m, a, b),
     }
@@ -413,7 +709,8 @@ pub(super) fn open(fixture: bool) {
         UI.with_borrow_mut(|u| {
             u.fixture = fixture;
             u.bg = bg;
-            u.panel = CreateSolidBrush(PANEL)
+            u.scale = GetDpiForSystem() as i32;
+            u.art = view::ribbon();
         });
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
@@ -426,10 +723,10 @@ pub(super) fn open(fixture: bool) {
         if RegisterClassW(&wc) == 0 {
             std::process::exit(1)
         }
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
         let mut rect = RECT {
-            right: px(744),
-            bottom: px(618),
+            right: px(1024),
+            bottom: px(670),
             ..Default::default()
         };
         AdjustWindowRect(&mut rect, style, 0);
@@ -455,95 +752,7 @@ pub(super) fn open(fixture: bool) {
         if h.is_null() {
             std::process::exit(1)
         }
-        for (id, title, x, y, width, height, size) in [
-            (1, "W U L U    /    伍陆", 24, 21, 265, 36, 23),
-            (LOGIN, "登录", 404, 18, 82, 34, 15),
-            (REFRESH, "刷新模型", 494, 18, 96, 34, 15),
-            (FORGET, "撤销并删除", 598, 18, 122, 34, 15),
-            (2, "模型", 24, 79, 48, 28, 15),
-            (MODELS, "", 80, 74, 340, 240, 16),
-            (TASKS, "本机任务与记忆", 430, 72, 160, 34, 15),
-            (CLEAR, "新对话", 598, 72, 122, 34, 15),
-            (3, "对话记录", 24, 124, 100, 24, 14),
-            (
-                STATUS,
-                if fixture {
-                    "离线测试 · 无网络和凭据访问"
-                } else {
-                    "登录或刷新模型，也可离线核算 12 × 8 + 6"
-                },
-                140,
-                124,
-                580,
-                24,
-                14,
-            ),
-            (HISTORY, "", 24, 152, 696, 251, 16),
-            (4, "消息     /     请勿输入密码或密钥", 24, 422, 520, 26, 15),
-            (INPUT, "", 24, 452, 696, 78, 16),
-            (PAUSE, "暂停", 24, 550, 100, 42, 16),
-            (TAKE, "我来接管", 134, 550, 130, 42, 16),
-            (LOCAL, "本机核算", 382, 550, 150, 42, 16),
-            (SEND, "发送", 542, 550, 178, 42, 17),
-        ] {
-            let (class, flags) = match id {
-                STATUS | 1..=4 => ("STATIC", 0),
-                MODELS => (
-                    "COMBOBOX",
-                    WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-                ),
-                INPUT | HISTORY => (
-                    "EDIT",
-                    WS_TABSTOP
-                        | WS_VSCROLL
-                        | (ES_AUTOVSCROLL
-                            | ES_MULTILINE
-                            | ES_WANTRETURN
-                            | if id == HISTORY { ES_READONLY } else { 0 })
-                            as u32,
-                ),
-                _ => ("BUTTON", WS_TABSTOP),
-            };
-            let ctrl = CreateWindowExW(
-                0,
-                wide(class).as_ptr(),
-                wide(title).as_ptr(),
-                WS_CHILD | WS_VISIBLE | flags,
-                px(x),
-                px(y),
-                px(width),
-                px(height),
-                h,
-                id as usize as HMENU,
-                instance,
-                null(),
-            );
-            if ctrl.is_null() {
-                std::process::exit(1)
-            }
-            let font = CreateFontW(
-                -px(size),
-                0,
-                0,
-                0,
-                if size > 18 { 650 } else { 450 },
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                5,
-                0,
-                wide("Microsoft YaHei UI").as_ptr(),
-            );
-            UI.with_borrow_mut(|u| u.fonts.push(font));
-            SendMessageW(ctrl, WM_SETFONT, font as usize, 1);
-            if id == INPUT || id == HISTORY {
-                SendMessageW(ctrl, 0xc5, if id == INPUT { 4096 } else { 1000000 }, 0);
-                SendMessageW(ctrl, 0xd3, 3, (px(12) * 65537) as isize);
-            }
-        }
+        view::build(h, instance);
         enable(h);
         ShowWindow(h, SW_SHOW);
         UpdateWindow(h);
@@ -568,7 +777,6 @@ pub(super) fn open(fixture: bool) {
                 DeleteObject(font);
             }
             DeleteObject(u.bg);
-            DeleteObject(u.panel);
         });
     }
 }
